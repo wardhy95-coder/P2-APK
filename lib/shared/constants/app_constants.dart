@@ -1,4 +1,4 @@
-const int databaseVersion = 6;
+const int databaseVersion = 7;
 
 class UserRoles {
   static const owner = 'OWNER';

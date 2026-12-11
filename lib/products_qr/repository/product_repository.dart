@@ -8,6 +8,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../shared/constants/app_constants.dart';
 import '../../shared/sqlite/database.dart';
+import '../../stock_movements/repository/stock_repository.dart';
 
 class Product {
   Product({
@@ -254,6 +255,7 @@ class ProductRepository {
     try {
       await database.transaction((transaction) async {
         await _requireProductManager(transaction, userId);
+        await StockRepository.ensureNoActiveOpname(transaction);
         await _assertBarcodeAvailable(transaction, barcode);
         final productId = await transaction.insert('products', {
           'sku': sku.trim(),
@@ -361,6 +363,7 @@ class ProductRepository {
     final database = await AppDatabase.instance;
     await database.transaction((transaction) async {
       await _requireProductManager(transaction, userId);
+      await StockRepository.ensureNoActiveOpname(transaction);
       final updated = await transaction.update(
         'products',
         {'active': 0, 'updated_at': DateTime.now().toIso8601String()},

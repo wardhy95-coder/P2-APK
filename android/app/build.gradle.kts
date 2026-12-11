@@ -4,10 +4,56 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val posApplicationId = providers.gradleProperty("posApplicationId")
+    .orElse("com.example.pos_apk")
+    .get()
+val releaseStoreFile = providers.gradleProperty("releaseStoreFile").orNull
+val releaseStorePassword = providers.gradleProperty("releaseStorePassword").orNull
+val releaseKeyAlias = providers.gradleProperty("releaseKeyAlias").orNull
+val releaseKeyPassword = providers.gradleProperty("releaseKeyPassword").orNull
+val releaseSigningValues = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+)
+val releaseSigningConfigured = releaseSigningValues.all { it != null }
+val releaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
+if (releaseSigningValues.any { it != null } && !releaseSigningConfigured) {
+    throw GradleException(
+        "Release signing needs releaseStoreFile, releaseStorePassword, " +
+            "releaseKeyAlias, and releaseKeyPassword.",
+    )
+}
+if (releaseBuildRequested && !releaseSigningConfigured) {
+    throw GradleException(
+        "Release builds require a production keystore. Configure the four " +
+            "release signing properties in ~/.gradle/gradle.properties.",
+    )
+}
+if (releaseBuildRequested && posApplicationId.startsWith("com.example.")) {
+    throw GradleException(
+        "Set a production posApplicationId before configuring release signing.",
+    )
+}
+
 android {
     namespace = "com.example.pos_apk"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+
+    if (releaseSigningConfigured) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -15,8 +61,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.pos_apk"
+        applicationId = posApplicationId
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -31,9 +76,11 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseSigningConfigured) {
+                signingConfigs.getByName("release")
+            } else {
+                null
+            }
         }
     }
 }

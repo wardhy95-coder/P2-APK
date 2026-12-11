@@ -168,7 +168,9 @@ class AttendanceRepository {
     final rows = await database.rawQuery(
       '''
       SELECT handovers.id, handovers.shift_id, handovers.submitted_cash,
-             handovers.submitted_at, users.name AS cashier_name
+             handovers.submitted_at, handovers.reconciliation_note,
+             shifts.expected_cash, shifts.cash_variance,
+             users.name AS cashier_name
       FROM handovers
       JOIN shifts ON shifts.id = handovers.shift_id
       JOIN users ON users.id = shifts.user_id
@@ -186,6 +188,7 @@ class AttendanceRepository {
     required int actorId,
     required int handoverId,
     required int receivedCash,
+    required String reconciliationNote,
   }) async {
     if (receivedCash < 0) {
       throw ArgumentError.value(receivedCash, 'receivedCash');
@@ -195,7 +198,8 @@ class AttendanceRepository {
       await _requireHandoverReceiver(transaction, actorId);
       final rows = await transaction.rawQuery(
         '''
-        SELECT handovers.shift_id
+        SELECT handovers.shift_id, handovers.submitted_cash,
+               shifts.expected_cash
         FROM handovers
         JOIN shifts ON shifts.id = handovers.shift_id
         WHERE handovers.id = ? AND handovers.status = ?
@@ -212,6 +216,15 @@ class AttendanceRepository {
         throw StateError('Setoran tidak ditemukan atau sudah diterima');
       }
       final shiftId = rows.first['shift_id'] as int;
+      final submittedCash = (rows.first['submitted_cash'] as num).toInt();
+      final expectedCash = (rows.first['expected_cash'] as num).toInt();
+      final note = reconciliationNote.trim();
+      if ((receivedCash != expectedCash || submittedCash != expectedCash) &&
+          note.isEmpty) {
+        throw ArgumentError(
+          'Alasan wajib diisi jika setoran berbeda dari kas seharusnya',
+        );
+      }
       final receivedAt = DateTime.now().toIso8601String();
       final updatedHandover = await transaction.update(
         'handovers',
@@ -220,6 +233,7 @@ class AttendanceRepository {
           'received_at': receivedAt,
           'admin_id': actorId,
           'status': ShiftStatuses.receivedByAdmin,
+          'reconciliation_note': note.isEmpty ? null : note,
         },
         where: 'id = ? AND status = ?',
         whereArgs: [handoverId, ShiftStatuses.submittedHandover],

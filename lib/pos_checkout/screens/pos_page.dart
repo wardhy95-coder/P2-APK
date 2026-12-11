@@ -33,7 +33,6 @@ class _PosPageState extends State<PosPage> {
   bool _savingOrder = false;
   bool _checkoutInProgress = false;
   bool _cartPersistenceFailed = false;
-  String? _pendingClientTxId;
   String _search = '';
   int? _selectedCategoryId;
   int _productsLoadGeneration = 0;
@@ -199,7 +198,6 @@ class _PosPageState extends State<PosPage> {
         return;
       }
       setState(() {
-        _pendingClientTxId = null;
         _cart[existingIndex] = CartItem(
           product: existing.product,
           quantity: existing.quantity + 1,
@@ -211,7 +209,6 @@ class _PosPageState extends State<PosPage> {
       return;
     }
     setState(() {
-      _pendingClientTxId = null;
       _cart.add(
         CartItem(
           product: product,
@@ -334,7 +331,6 @@ class _PosPageState extends State<PosPage> {
   Future<void> _removeItem(CartItem item) async {
     if (_checkoutInProgress) return;
     setState(() {
-      _pendingClientTxId = null;
       _cart.remove(item);
     });
     await _persistActiveOrder();
@@ -356,7 +352,6 @@ class _PosPageState extends State<PosPage> {
       return;
     }
     setState(() {
-      _pendingClientTxId = null;
       _cart[index] = CartItem(
         product: item.product,
         quantity: nextQuantity,
@@ -422,7 +417,6 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return false;
       setState(() {
         _cart.clear();
-        _pendingClientTxId = null;
         _activeOrderId = null;
         _activeOrderLabel = 'Pesanan baru';
         _savingOrder = false;
@@ -539,7 +533,6 @@ class _PosPageState extends State<PosPage> {
       final order = await OrderQueueRepository.loadOrder(orderId);
       if (!mounted) return;
       setState(() {
-        _pendingClientTxId = null;
         _activeOrderId = order.id;
         _activeOrderLabel = order.customerLabel;
         _cart
@@ -583,7 +576,6 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return;
       if (_activeOrderId == order.id) {
         setState(() {
-          _pendingClientTxId = null;
           _activeOrderId = null;
           _activeOrderLabel = 'Pesanan baru';
           _cart.clear();
@@ -836,11 +828,19 @@ class _PosPageState extends State<PosPage> {
     final subtotal = _subtotal;
     final receiptItems = List<CartItem>.unmodifiable(_cart);
     final heldOrderId = _activeOrderId;
-    final clientTxId = _pendingClientTxId ??=
-        CheckoutRepository.createClientTxId();
     paymentController.dispose();
     discountController.dispose();
     try {
+      final userId = widget.user['id'] as int;
+      final clientTxId = await CheckoutRepository.getOrCreateClientTxId(
+        userId: userId,
+        items: receiptItems,
+        subtotal: subtotal,
+        discount: discount,
+        total: total,
+        amountPaid: amountPaid,
+        paymentMethod: paymentMethod,
+      );
       await _ensureActiveOrderPersisted();
       final result = await CheckoutRepository.checkout(
         items: receiptItems,
@@ -850,13 +850,12 @@ class _PosPageState extends State<PosPage> {
         total: total,
         amountPaid: amountPaid,
         paymentMethod: paymentMethod,
-        userId: widget.user['id'] as int,
+        userId: userId,
         heldOrderId: heldOrderId,
       );
       if (!mounted) return;
       setState(() {
         _cart.clear();
-        _pendingClientTxId = null;
         _activeOrderId = null;
         _activeOrderLabel = 'Pesanan baru';
         _checkoutInProgress = false;
@@ -866,7 +865,7 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return;
       final printerConnected = await ReceiptPrinterService.isConnected;
       if (!mounted) return;
-      showDialog<void>(
+      await showDialog<void>(
         context: context,
         builder: (_) => AlertDialog(
           title: const Text('Transaksi berhasil'),
@@ -904,6 +903,21 @@ class _PosPageState extends State<PosPage> {
           ],
         ),
       );
+      try {
+        await CheckoutRepository.clearPendingClientTxId(
+          userId: userId,
+          clientTxId: clientTxId,
+        );
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Transaksi berhasil, tetapi penanda retry belum dibersihkan: $error',
+            ),
+          ),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _checkoutInProgress = false);

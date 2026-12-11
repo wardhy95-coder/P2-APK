@@ -45,6 +45,7 @@ class StockRepository {
     final database = await AppDatabase.instance;
     await database.transaction((transaction) async {
       await _requireInventoryManager(transaction, userId);
+      await ensureNoActiveOpname(transaction);
       final rows = await transaction.query(
         'products',
         columns: ['stock_quantity', 'name'],
@@ -115,6 +116,7 @@ class StockRepository {
     final database = await AppDatabase.instance;
     return database.transaction((transaction) async {
       await _requireInventoryManager(transaction, openedBy);
+      await ensureNoActiveOpname(transaction);
       final sessionId = await transaction.insert('stock_opname_sessions', {
         'mode': mode,
         'status': OpnameStatuses.open,
@@ -364,6 +366,21 @@ class StockRepository {
     );
     if (users.isEmpty) {
       throw StateError('Mutasi stok hanya tersedia untuk Owner/Admin aktif');
+    }
+  }
+
+  static Future<void> ensureNoActiveOpname(DatabaseExecutor database) async {
+    final sessions = await database.query(
+      'stock_opname_sessions',
+      columns: ['id'],
+      where: 'status IN (?, ?)',
+      whereArgs: [OpnameStatuses.open, OpnameStatuses.pendingOwnerApproval],
+      limit: 1,
+    );
+    if (sessions.isNotEmpty) {
+      throw StateError(
+        'Mutasi stok tidak dapat dilakukan selama sesi opname aktif',
+      );
     }
   }
 }

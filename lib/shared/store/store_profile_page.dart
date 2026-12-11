@@ -6,7 +6,9 @@ import '../widgets/app_form_field.dart';
 import 'store_profile_repository.dart';
 
 class StoreProfilePage extends StatefulWidget {
-  const StoreProfilePage({super.key});
+  const StoreProfilePage({super.key, required this.actorId});
+
+  final int actorId;
 
   @override
   State<StoreProfilePage> createState() => _StoreProfilePageState();
@@ -88,6 +90,7 @@ class _StoreProfilePageState extends State<StoreProfilePage> {
     });
     try {
       await StoreProfileRepository.save(
+        actorId: widget.actorId,
         name: _nameController.text,
         address: _addressController.text,
         selectedLogoBytes: _selectedLogoBytes,

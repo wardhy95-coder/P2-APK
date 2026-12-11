@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -8,6 +9,11 @@ class AppDatabase {
   AppDatabase._();
 
   static Database? _database;
+
+  @visibleForTesting
+  static void setInstanceForTesting(Database? database) {
+    _database = database;
+  }
 
   static Future<Database> get instance async {
     if (_database != null) {

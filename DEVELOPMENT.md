@@ -69,3 +69,32 @@ Gunakan status berikut dan perbarui setelah perubahan tahap:
 - Menjalankan ulang `flutter analyze` dan `flutter test` setelah remediasi; seluruh tes lulus.
 - Membangun ulang `build/app/outputs/flutter-apk/app-release.apk` setelah remediasi. APK tetap ditandatangani dengan sertifikat debug dan hanya untuk uji lokal.
 - Catatan rilis: `android/app/build.gradle.kts` masih memakai sertifikat debug untuk variant release. APK tersebut hanya untuk uji lokal; konfigurasi signing produksi memerlukan keystore milik pemilik aplikasi dan belum disiapkan.
+- Audit lanjutan: checkout dan mutasi stok dikunci selama opname terbuka/menunggu persetujuan; retry checkout dicatat secara persisten; perubahan profil toko dibatasi Owner/Admin; dan rekonsiliasi setoran menyimpan alasan selisih.
+- Skema SQLite dimigrasikan ke versi 7. Tes integrasi menggunakan SQLite FFI untuk menguji konflik opname, retry setelah database dibuka kembali, RBAC profil toko, dan rekonsiliasi serah-terima.
+- Release tidak lagi menggunakan debug key atau menghasilkan fallback APK unsigned: task release gagal cepat sampai application ID dan keystore produksi dikonfigurasi.
+
+## Identitas Aplikasi dan Signing Android
+
+Variant release tidak menggunakan debug signing. Build release ditolak jika
+identitas paket atau konfigurasi keystore belum disediakan. Untuk pengujian lokal,
+gunakan build debug; tetapkan identitas paket milik aplikasi dan simpan properti
+signing di `~/.gradle/gradle.properties` untuk merilis (jangan commit nilai
+rahasia ke repository):
+
+```properties
+posApplicationId=com.perusahaan.namaaplikasi
+releaseStoreFile=/path/absolut/ke/keystore.jks
+releaseStorePassword=<password-keystore>
+releaseKeyAlias=<alias-kunci>
+releaseKeyPassword=<password-kunci>
+```
+
+Bangun APK setelah mengonfigurasi keystore dan application ID yang benar:
+
+```sh
+flutter build apk --release
+```
+
+Build release bertanda tangan ditolak jika application ID masih memakai
+`com.example.*`. Pemilik aplikasi harus membuat dan menyimpan backup keystore
+secara aman; repository tidak menyediakan kunci atau identitas produksi.

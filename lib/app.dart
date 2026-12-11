@@ -411,9 +411,12 @@ class _DashboardPageState extends State<DashboardPage> {
             title: const Text('Identitas Toko'),
             subtitle: const Text('Nama, alamat, dan logo struk'),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const StoreProfilePage())),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) =>
+                    StoreProfilePage(actorId: widget.user['id'] as int),
+              ),
+            ),
           ),
         ListTile(
           leading: const Icon(Icons.print_outlined),

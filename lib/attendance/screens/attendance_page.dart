@@ -201,34 +201,98 @@ class _AttendancePageState extends State<AttendancePage>
     final controller = TextEditingController(
       text: formatCurrencyInput((handover['submitted_cash'] as num).round()),
     );
+    final noteController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
     final received = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Terima setoran #${handover['id']}'),
-        content: AppFormField(
-          controller: controller,
-          label: 'Uang yang diterima',
-          keyboardType: TextInputType.number,
-          currencyAmount: true,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Konfirmasi penerimaan'),
-          ),
-        ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final expectedCash = (handover['expected_cash'] as num).round();
+          final submittedCash = (handover['submitted_cash'] as num).round();
+          final receivedCash = parseCurrencyInput(controller.text);
+          final needsReason =
+              submittedCash != expectedCash ||
+              (receivedCash != null && receivedCash != expectedCash);
+          return AlertDialog(
+            title: Text('Terima setoran #${handover['id']}'),
+            content: Form(
+              key: formKey,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Kas seharusnya: ${formatRupiah(expectedCash)}'),
+                    Text('Setoran kasir: ${formatRupiah(submittedCash)}'),
+                    Text(
+                      'Selisih kasir: '
+                      '${formatRupiah(submittedCash - expectedCash)}',
+                    ),
+                    const SizedBox(height: 12),
+                    AppFormField(
+                      controller: controller,
+                      label: 'Uang yang diterima',
+                      keyboardType: TextInputType.number,
+                      currencyAmount: true,
+                      requiredField: true,
+                      validator: (value) {
+                        final amount = parseCurrencyInput(value);
+                        return amount == null || amount < 0
+                            ? 'Jumlah diterima harus angka nonnegatif'
+                            : null;
+                      },
+                      onChanged: (_) => setDialogState(() {}),
+                    ),
+                    if (needsReason) ...[
+                      const SizedBox(height: 8),
+                      AppFormField(
+                        controller: noteController,
+                        label: 'Alasan selisih (wajib)',
+                        requiredField: true,
+                        validator: (value) => (value ?? '').trim().isEmpty
+                            ? 'Jelaskan alasan selisih'
+                            : null,
+                      ),
+                    ],
+                    if (receivedCash != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Selisih penerimaan: '
+                          '${formatRupiah(receivedCash - submittedCash)}',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (formKey.currentState?.validate() ?? false) {
+                    Navigator.pop(dialogContext, true);
+                  }
+                },
+                child: const Text('Konfirmasi penerimaan'),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (received != true) {
       controller.dispose();
+      noteController.dispose();
       return;
     }
     final amount = parseCurrencyInput(controller.text);
+    final reconciliationNote = noteController.text.trim();
     controller.dispose();
+    noteController.dispose();
     if (amount == null || amount < 0) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -244,6 +308,7 @@ class _AttendancePageState extends State<AttendancePage>
         actorId: _userId,
         handoverId: handover['id'] as int,
         receivedCash: amount,
+        reconciliationNote: reconciliationNote,
       );
       await _load();
     } catch (error) {

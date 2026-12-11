@@ -339,4 +339,21 @@ Future<void> migrateDatabase(Database database) async {
       await transaction.execute('PRAGMA user_version = 6');
     });
   }
+  if (version < 7) {
+    await database.transaction((transaction) async {
+      await transaction.execute('''
+        CREATE TABLE pending_checkout_attempts (
+          user_id INTEGER PRIMARY KEY,
+          client_tx_id TEXT NOT NULL UNIQUE,
+          fingerprint TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+      ''');
+      await transaction.execute(
+        'ALTER TABLE handovers ADD COLUMN reconciliation_note TEXT',
+      );
+      await transaction.execute('PRAGMA user_version = 7');
+    });
+  }
 }

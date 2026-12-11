@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../shared/constants/app_constants.dart';
 import '../../shared/sqlite/database.dart';
 import '../../shared/widgets/currency_format.dart';
 import '../../products_qr/repository/product_repository.dart';
+import '../../stock_movements/repository/stock_repository.dart';
 
 class CartAddOn {
   const CartAddOn({
@@ -63,6 +66,93 @@ class CheckoutRepository {
     final timestamp = DateTime.now().microsecondsSinceEpoch;
     final random = Random.secure().nextInt(1000000).toString().padLeft(6, '0');
     return 'TX-$timestamp-$random';
+  }
+
+  static Future<String> getOrCreateClientTxId({
+    required int userId,
+    required List<CartItem> items,
+    required int subtotal,
+    required int discount,
+    required int total,
+    required int amountPaid,
+    required String paymentMethod,
+  }) async {
+    final itemFingerprints =
+        items.map((item) {
+          final addOns = [...item.addOns]
+            ..sort((left, right) => left.addOnId.compareTo(right.addOnId));
+          return {
+            'product_id': item.product.id,
+            'quantity': item.quantity,
+            'unit_price': item.unitPrice,
+            'add_ons': addOns
+                .map(
+                  (addOn) => {
+                    'id': addOn.addOnId,
+                    'name': addOn.name,
+                    'unit_price': addOn.unitPrice,
+                    'quantity': addOn.quantity,
+                  },
+                )
+                .toList(),
+          };
+        }).toList()..sort((left, right) {
+          final productComparison = (left['product_id'] as int).compareTo(
+            right['product_id'] as int,
+          );
+          if (productComparison != 0) return productComparison;
+          return jsonEncode(left).compareTo(jsonEncode(right));
+        });
+    final fingerprint = sha256
+        .convert(
+          utf8.encode(
+            jsonEncode({
+              'user_id': userId,
+              'items': itemFingerprints,
+              'subtotal': subtotal,
+              'discount': discount,
+              'total': total,
+              'amount_paid': amountPaid,
+              'payment_method': paymentMethod,
+            }),
+          ),
+        )
+        .toString();
+
+    final database = await AppDatabase.instance;
+    return database.transaction((transaction) async {
+      final pending = await transaction.query(
+        'pending_checkout_attempts',
+        columns: ['client_tx_id', 'fingerprint'],
+        where: 'user_id = ?',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (pending.isNotEmpty && pending.first['fingerprint'] == fingerprint) {
+        return pending.first['client_tx_id'] as String;
+      }
+
+      final clientTxId = createClientTxId();
+      await transaction.insert('pending_checkout_attempts', {
+        'user_id': userId,
+        'client_tx_id': clientTxId,
+        'fingerprint': fingerprint,
+        'created_at': DateTime.now().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      return clientTxId;
+    });
+  }
+
+  static Future<void> clearPendingClientTxId({
+    required int userId,
+    required String clientTxId,
+  }) async {
+    final database = await AppDatabase.instance;
+    await database.delete(
+      'pending_checkout_attempts',
+      where: 'user_id = ? AND client_tx_id = ?',
+      whereArgs: [userId, clientTxId],
+    );
   }
 
   static int maximumAllowedDiscount(List<CartItem> items) {
@@ -200,6 +290,7 @@ class CheckoutRepository {
         );
       }
 
+      await StockRepository.ensureNoActiveOpname(transaction);
       final shiftRows = await transaction.query(
         'shifts',
         columns: ['id'],
