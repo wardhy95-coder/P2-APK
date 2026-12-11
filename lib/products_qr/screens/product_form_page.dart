@@ -1,0 +1,214 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../repository/product_repository.dart';
+
+class ProductFormPage extends StatefulWidget {
+  const ProductFormPage({super.key, this.product});
+
+  final Product? product;
+
+  @override
+  State<ProductFormPage> createState() => _ProductFormPageState();
+}
+
+class _ProductFormPageState extends State<ProductFormPage> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _skuController;
+  late final TextEditingController _barcodeController;
+  late final TextEditingController _nameController;
+  late final TextEditingController _basePriceController;
+  late final TextEditingController _sellingPriceController;
+  late final TextEditingController _minimumPriceController;
+  late final TextEditingController _unitController;
+  late final TextEditingController _stockController;
+  late final TextEditingController _minimumStockController;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final product = widget.product;
+    _skuController = TextEditingController(text: product?.sku ?? '');
+    _barcodeController = TextEditingController(text: product?.barcode ?? '');
+    _nameController = TextEditingController(text: product?.name ?? '');
+    _basePriceController = TextEditingController(
+      text: product?.basePrice.toString() ?? '0',
+    );
+    _sellingPriceController = TextEditingController(
+      text: product?.sellingPrice.toString() ?? '0',
+    );
+    _minimumPriceController = TextEditingController(
+      text: product?.minimumSellingPrice.toString() ?? '0',
+    );
+    _unitController = TextEditingController(text: product?.unit ?? 'pcs');
+    _stockController = TextEditingController(
+      text: product?.stockQuantity.toString() ?? '0',
+    );
+    _minimumStockController = TextEditingController(
+      text: product?.minimumStock.toString() ?? '0',
+    );
+  }
+
+  @override
+  void dispose() {
+    _skuController.dispose();
+    _barcodeController.dispose();
+    _nameController.dispose();
+    _basePriceController.dispose();
+    _sellingPriceController.dispose();
+    _minimumPriceController.dispose();
+    _unitController.dispose();
+    _stockController.dispose();
+    _minimumStockController.dispose();
+    super.dispose();
+  }
+
+  int _parseInt(TextEditingController controller) {
+    return int.tryParse(controller.text.trim()) ?? 0;
+  }
+
+  double _parseDouble(TextEditingController controller) {
+    return double.tryParse(controller.text.trim()) ?? 0;
+  }
+
+  Future<void> _save() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final product = widget.product;
+      if (product == null) {
+        await ProductRepository.create(
+          sku: _skuController.text,
+          barcode: _barcodeController.text,
+          name: _nameController.text,
+          basePrice: _parseInt(_basePriceController),
+          sellingPrice: _parseInt(_sellingPriceController),
+          minimumSellingPrice: _parseInt(_minimumPriceController),
+          unit: _unitController.text,
+          stockQuantity: _parseDouble(_stockController),
+          minimumStock: _parseDouble(_minimumStockController),
+        );
+      } else {
+        await ProductRepository.update(
+          id: product.id,
+          sku: _skuController.text,
+          barcode: _barcodeController.text,
+          name: _nameController.text,
+          basePrice: _parseInt(_basePriceController),
+          sellingPrice: _parseInt(_sellingPriceController),
+          minimumSellingPrice: _parseInt(_minimumPriceController),
+          unit: _unitController.text,
+          minimumStock: _parseDouble(_minimumStockController),
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Gagal menyimpan produk: $error';
+      });
+    }
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    TextInputType keyboardType = TextInputType.text,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextFormField(
+        controller: controller,
+        keyboardType: keyboardType,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        validator: (value) {
+          if (label.contains('Nama') && (value?.trim().isEmpty ?? true)) {
+            return 'Wajib diisi';
+          }
+          if (label.contains('SKU') && (value?.trim().isEmpty ?? true)) {
+            return 'Wajib diisi';
+          }
+          return null;
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.product == null ? 'Tambah Produk' : 'Edit Produk'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              _field(_skuController, 'SKU'),
+              _field(_barcodeController, 'Barcode'),
+              _field(_nameController, 'Nama Produk'),
+              _field(
+                _basePriceController,
+                'Harga Modal',
+                keyboardType: TextInputType.number,
+              ),
+              _field(
+                _sellingPriceController,
+                'Harga Jual',
+                keyboardType: TextInputType.number,
+              ),
+              _field(
+                _minimumPriceController,
+                'Harga Minimum',
+                keyboardType: TextInputType.number,
+              ),
+              _field(_unitController, 'Satuan'),
+              if (widget.product == null)
+                _field(
+                  _stockController,
+                  'Stok Awal',
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                ),
+              _field(
+                _minimumStockController,
+                'Stok Minimum',
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+              ),
+              if (_error != null)
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _saving ? null : _save,
+                  child: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('Simpan'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

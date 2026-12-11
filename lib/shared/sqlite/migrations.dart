@@ -1,0 +1,164 @@
+import 'package:sqflite/sqflite.dart';
+
+Future<void> migrateDatabase(Database database) async {
+  final versionRows = await database.rawQuery('PRAGMA user_version');
+  final version = versionRows.isEmpty
+      ? 0
+      : int.parse(versionRows.first.values.first.toString());
+  if (version < 1) {
+    await database.transaction((transaction) async {
+      await transaction.execute('''
+        CREATE TABLE users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          pin_hash TEXT NOT NULL,
+          role TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE products (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sku TEXT NOT NULL UNIQUE,
+          barcode TEXT,
+          internal_qr_code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          base_price INTEGER NOT NULL DEFAULT 0,
+          selling_price INTEGER NOT NULL DEFAULT 0,
+          minimum_selling_price INTEGER NOT NULL DEFAULT 0,
+          unit TEXT NOT NULL DEFAULT 'pcs',
+          stock_quantity REAL NOT NULL DEFAULT 0,
+          minimum_stock REAL NOT NULL DEFAULT 0,
+          photo_path TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE stock_movements (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          product_id INTEGER NOT NULL,
+          movement_type TEXT NOT NULL,
+          quantity_delta REAL NOT NULL,
+          balance_before REAL NOT NULL,
+          balance_after REAL NOT NULL,
+          reference_id TEXT,
+          note TEXT,
+          user_id INTEGER,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY(product_id) REFERENCES products(id)
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE transactions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          client_tx_id TEXT NOT NULL UNIQUE,
+          user_id INTEGER,
+          subtotal INTEGER NOT NULL,
+          discount INTEGER NOT NULL DEFAULT 0,
+          total INTEGER NOT NULL,
+          payment_method TEXT NOT NULL,
+          amount_paid INTEGER NOT NULL,
+          change_amount INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'COMPLETED',
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE transaction_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          transaction_id INTEGER NOT NULL,
+          product_id INTEGER NOT NULL,
+          quantity REAL NOT NULL,
+          unit_price INTEGER NOT NULL,
+          line_total INTEGER NOT NULL,
+          FOREIGN KEY(transaction_id) REFERENCES transactions(id),
+          FOREIGN KEY(product_id) REFERENCES products(id)
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE attendance (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          event_type TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE shifts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL,
+          opening_cash INTEGER NOT NULL,
+          counted_cash INTEGER,
+          expected_cash INTEGER,
+          cash_variance INTEGER,
+          status TEXT NOT NULL,
+          opened_at TEXT NOT NULL,
+          closed_at TEXT
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE handovers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          shift_id INTEGER NOT NULL,
+          submitted_cash INTEGER NOT NULL,
+          received_cash INTEGER,
+          status TEXT NOT NULL,
+          submitted_at TEXT NOT NULL,
+          received_at TEXT,
+          admin_id INTEGER
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE stock_opname_sessions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          mode TEXT NOT NULL,
+          status TEXT NOT NULL,
+          opened_by INTEGER,
+          opened_at TEXT NOT NULL,
+          finalized_at TEXT,
+          finalized_by INTEGER
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE stock_opname_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id INTEGER NOT NULL,
+          product_id INTEGER NOT NULL,
+          system_qty REAL NOT NULL,
+          counted_qty REAL,
+          variance REAL,
+          approved_by INTEGER,
+          FOREIGN KEY(session_id) REFERENCES stock_opname_sessions(id),
+          FOREIGN KEY(product_id) REFERENCES products(id)
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE audit_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER,
+          action TEXT NOT NULL,
+          entity_type TEXT,
+          entity_id TEXT,
+          detail TEXT,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await transaction.execute(
+        'CREATE INDEX idx_products_sku ON products(sku)',
+      );
+      await transaction.execute(
+        'CREATE INDEX idx_products_barcode ON products(barcode)',
+      );
+      await transaction.execute(
+        'CREATE INDEX idx_products_internal_qr ON products(internal_qr_code)',
+      );
+      await transaction.execute(
+        'CREATE INDEX idx_transactions_client_tx_id ON transactions(client_tx_id)',
+      );
+    });
+    await database.execute('PRAGMA user_version = 1');
+  }
+}
