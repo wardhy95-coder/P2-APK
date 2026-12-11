@@ -85,9 +85,14 @@ class _SetupOwnerPageState extends State<SetupOwnerPage> {
                           obscureText: true,
                           keyboardType: TextInputType.number,
                           textInputAction: TextInputAction.next,
-                          validator: (value) => (value?.length ?? 0) < 6
-                              ? 'PIN minimal 6 digit'
-                              : null,
+                          validator: (value) {
+                            final pin = value ?? '';
+                            if (pin.length < 6 ||
+                                !RegExp(r'^\d+$').hasMatch(pin)) {
+                              return 'PIN harus berupa minimal 6 digit angka';
+                            }
+                            return null;
+                          },
                         ),
                         const SizedBox(height: 12),
                         AppFormField(

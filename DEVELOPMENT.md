@@ -12,13 +12,13 @@
 | Tahap | Nama | Status | Catatan |
 |---|---|---|---|
 | 1 | Fondasi Flutter, struktur aplikasi, SQLite, tema | DONE | Proyek Android, database SQLite, migrasi versi 1, tema, dan test dasar selesai |
-| 2 | Autentikasi lokal dan RBAC | DONE | Setup owner pertama, hash PIN SHA-256, login, dan role OWNER/ADMIN/CASHIER |
+| 2 | Autentikasi lokal dan RBAC | DONE | Setup Owner, hash PIN PBKDF2-SHA256 bersalt dengan upgrade hash lama saat login, dan role OWNER/ADMIN/CASHIER |
 | 3 | Master produk dan QR | DONE | CRUD, pencarian, barcode, SKU, QR internal, stok awal |
-| 4 | Kasir dan transaksi atomik | DONE | Keranjang, pembayaran, mutasi stok, dan transaksi SQLite atomik |
-| 5 | Stok masuk/keluar dan opname | DONE | Mutasi masuk/keluar, riwayat, full opname, hitungan fisik |
-| 6 | Absensi dan serah-terima | DONE | Absensi, buka/tutup shift, hitung expected cash, serah-terima |
-| 7 | Laporan dan backup | DONE | Ringkasan penjualan/stok, riwayat transaksi, backup SQLite |
-| 8 | Validasi dan build APK | DONE | Analyze/test lulus dan APK release berhasil dibangun |
+| 4 | Kasir dan transaksi atomik | DONE | Keranjang, pembayaran, mutasi stok atomik, validasi harga minimum, dan ID transaksi idempoten |
+| 5 | Stok masuk/keluar dan opname | DONE | Mutasi Owner/Admin, hitungan lengkap, dan persetujuan Owner untuk selisih besar |
+| 6 | Absensi dan serah-terima | DONE | Absensi berurutan, shift wajib untuk checkout, kas berdasarkan shift, dan konfirmasi setoran Owner/Admin |
+| 7 | Laporan dan backup | DONE | Ringkasan, backup lokal, serta pemulihan dengan validasi dan penggantian atomik |
+| 8 | Validasi dan build APK | DONE | Analyzer/test lulus dan APK release dibangun ulang; signing produksi tetap diperlukan |
 
 ## Status
 
@@ -52,3 +52,13 @@ Gunakan status berikut dan perbarui setelah perubahan tahap:
 - Menambahkan pengaturan nama, alamat, dan logo toko lokal; logo disimpan sebagai BLOB di SQLite agar ikut dalam backup, serta nama/alamat/logo dicetak pada header struk. Skema SQLite dimigrasikan ke versi 2.
 - Menambahkan antrian pesanan pelanggan yang tersimpan di SQLite, dapat dibuka kembali untuk menambah item, dan dihapus secara atomik saat pembayaran berhasil. Skema SQLite dimigrasikan ke versi 3.
 - Mengadaptasi navigasi dashboard: bottom navigation untuk layar sempit, NavigationRail untuk layar lebar/landscape, dengan tab dan akses menu berdasarkan RBAC.
+- Memperbaiki transaksi kasir agar menolak submit paralel, memakai ulang `client_tx_id` pada retry, memeriksa total/harga minimum/stok di repository, serta mengikat penjualan ke shift aktif.
+- Membatasi mutasi produk/stok ke Owner/Admin; opname wajib menghitung semua barang, menolak jumlah negatif, dan menyediakan daftar sesi tertunda serta persetujuan selisih oleh Owner.
+- Menambahkan penerimaan setoran Owner/Admin dan menghitung kas dari transaksi yang terikat ke shift.
+- Membuat migrasi versi 4 atomik/restart-safe serta menghubungkan transaksi lama ke shift yang mencakup waktunya.
+- Mengamankan PIN baru dengan PBKDF2-SHA256 bersalt dan memigrasikan hash SHA-256 lama saat login berhasil.
+- Menambahkan pemulihan backup lokal melalui UI dengan pemeriksaan integritas SQLite dan penggantian atomik.
+- Menambahkan tes regresi untuk batas diskon, total transaksi, kuantitas, harga minimum, dan verifikasi hash PIN.
+- Menjalankan ulang `flutter analyze` dan `flutter test` setelah remediasi; seluruh tes lulus.
+- Membangun ulang `build/app/outputs/flutter-apk/app-release.apk` setelah remediasi. APK tetap ditandatangani dengan sertifikat debug dan hanya untuk uji lokal.
+- Catatan rilis: `android/app/build.gradle.kts` masih memakai sertifikat debug untuk variant release. APK tersebut hanya untuk uji lokal; konfigurasi signing produksi memerlukan keystore milik pemilik aplikasi dan belum disiapkan.

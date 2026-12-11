@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:sqflite/sqflite.dart';
 
+import '../../shared/constants/app_constants.dart';
 import '../../shared/sqlite/database.dart';
 
 class Product {
@@ -55,8 +56,11 @@ class ProductRepository {
       'products',
       where: 'active = 1 AND (sku = ? OR barcode = ? OR internal_qr_code = ?)',
       whereArgs: [code, code, code],
-      limit: 1,
+      limit: 2,
     );
+    if (rows.length > 1) {
+      throw StateError('Kode "$code" digunakan oleh lebih dari satu produk');
+    }
     return rows.isEmpty ? null : Product.fromMap(rows.first);
   }
 
@@ -86,6 +90,7 @@ class ProductRepository {
   }
 
   static Future<void> create({
+    required int userId,
     required String sku,
     required String? barcode,
     required String name,
@@ -96,9 +101,22 @@ class ProductRepository {
     required double stockQuantity,
     required double minimumStock,
   }) async {
+    _validatePrices(
+      basePrice: basePrice,
+      sellingPrice: sellingPrice,
+      minimumSellingPrice: minimumSellingPrice,
+    );
+    if (!stockQuantity.isFinite ||
+        stockQuantity < 0 ||
+        !minimumStock.isFinite ||
+        minimumStock < 0) {
+      throw ArgumentError('Jumlah stok harus berupa angka valid nonnegatif');
+    }
     final database = await AppDatabase.instance;
     final now = DateTime.now().toIso8601String();
     await database.transaction((transaction) async {
+      await _requireProductManager(transaction, userId);
+      await _assertBarcodeAvailable(transaction, barcode);
       final productId = await transaction.insert('products', {
         'sku': sku.trim(),
         'barcode': barcode?.trim().isEmpty == true ? null : barcode?.trim(),
@@ -123,6 +141,7 @@ class ProductRepository {
           'balance_after': stockQuantity,
           'reference_id': 'INITIAL-STOCK',
           'note': 'Stok awal produk',
+          'user_id': userId,
           'created_at': now,
         });
       }
@@ -130,6 +149,7 @@ class ProductRepository {
   }
 
   static Future<void> update({
+    required int userId,
     required int id,
     required String sku,
     required String? barcode,
@@ -140,33 +160,105 @@ class ProductRepository {
     required String unit,
     required double minimumStock,
   }) async {
-    final database = await AppDatabase.instance;
-    await database.update(
-      'products',
-      {
-        'sku': sku.trim(),
-        'barcode': barcode?.trim().isEmpty == true ? null : barcode?.trim(),
-        'name': name.trim(),
-        'base_price': basePrice,
-        'selling_price': sellingPrice,
-        'minimum_selling_price': minimumSellingPrice,
-        'unit': unit.trim(),
-        'minimum_stock': minimumStock,
-        'updated_at': DateTime.now().toIso8601String(),
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-      conflictAlgorithm: ConflictAlgorithm.abort,
+    _validatePrices(
+      basePrice: basePrice,
+      sellingPrice: sellingPrice,
+      minimumSellingPrice: minimumSellingPrice,
     );
+    if (!minimumStock.isFinite || minimumStock < 0) {
+      throw ArgumentError('Stok minimum harus berupa angka valid nonnegatif');
+    }
+    final database = await AppDatabase.instance;
+    await database.transaction((transaction) async {
+      await _requireProductManager(transaction, userId);
+      await _assertBarcodeAvailable(transaction, barcode, exceptProductId: id);
+      final updated = await transaction.update(
+        'products',
+        {
+          'sku': sku.trim(),
+          'barcode': barcode?.trim().isEmpty == true ? null : barcode?.trim(),
+          'name': name.trim(),
+          'base_price': basePrice,
+          'selling_price': sellingPrice,
+          'minimum_selling_price': minimumSellingPrice,
+          'unit': unit.trim(),
+          'minimum_stock': minimumStock,
+          'updated_at': DateTime.now().toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      if (updated != 1) throw StateError('Produk tidak ditemukan');
+    });
   }
 
-  static Future<void> deactivate(int id) async {
+  static Future<void> deactivate({required int id, required int userId}) async {
     final database = await AppDatabase.instance;
-    await database.update(
-      'products',
-      {'active': 0, 'updated_at': DateTime.now().toIso8601String()},
-      where: 'id = ?',
-      whereArgs: [id],
+    await database.transaction((transaction) async {
+      await _requireProductManager(transaction, userId);
+      final updated = await transaction.update(
+        'products',
+        {'active': 0, 'updated_at': DateTime.now().toIso8601String()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (updated != 1) throw StateError('Produk tidak ditemukan');
+    });
+  }
+
+  static void _validatePrices({
+    required int basePrice,
+    required int sellingPrice,
+    required int minimumSellingPrice,
+  }) {
+    if (basePrice < 0 ||
+        sellingPrice < 0 ||
+        minimumSellingPrice < 0 ||
+        minimumSellingPrice > sellingPrice) {
+      throw ArgumentError(
+        'Harga harus nonnegatif dan harga minimum tidak boleh '
+        'melebihi harga jual',
+      );
+    }
+  }
+
+  static Future<void> _requireProductManager(
+    DatabaseExecutor transaction,
+    int userId,
+  ) async {
+    final users = await transaction.query(
+      'users',
+      columns: ['id'],
+      where: 'id = ? AND active = 1 AND role IN (?, ?)',
+      whereArgs: [userId, UserRoles.owner, UserRoles.admin],
+      limit: 1,
     );
+    if (users.isEmpty) {
+      throw StateError('Akses produk hanya tersedia untuk Owner/Admin aktif');
+    }
+  }
+
+  static Future<void> _assertBarcodeAvailable(
+    DatabaseExecutor transaction,
+    String? barcode, {
+    int? exceptProductId,
+  }) async {
+    final normalized = barcode?.trim();
+    if (normalized == null || normalized.isEmpty) return;
+    final rows = await transaction.query(
+      'products',
+      columns: ['id'],
+      where: exceptProductId == null
+          ? 'barcode = ?'
+          : 'barcode = ? AND id != ?',
+      whereArgs: exceptProductId == null
+          ? [normalized]
+          : [normalized, exceptProductId],
+      limit: 1,
+    );
+    if (rows.isNotEmpty) {
+      throw StateError('Barcode "$normalized" sudah digunakan');
+    }
   }
 }

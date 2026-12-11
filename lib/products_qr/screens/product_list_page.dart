@@ -1,13 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../shared/constants/app_constants.dart';
 import '../repository/product_repository.dart';
 import 'product_form_page.dart';
 
 class ProductListPage extends StatefulWidget {
-  const ProductListPage({super.key, required this.role});
+  const ProductListPage({super.key, required this.user});
 
-  final String role;
+  final Map<String, Object?> user;
 
   @override
   State<ProductListPage> createState() => _ProductListPageState();
@@ -41,7 +42,9 @@ class _ProductListPageState extends State<ProductListPage> {
     }
   }
 
-  bool get _canManage => widget.role == 'OWNER' || widget.role == 'ADMIN';
+  bool get _canManage =>
+      widget.user['role'] == UserRoles.owner ||
+      widget.user['role'] == UserRoles.admin;
 
   @override
   Widget build(BuildContext context) {
@@ -51,7 +54,10 @@ class _ProductListPageState extends State<ProductListPage> {
           ? FloatingActionButton(
               onPressed: () async {
                 await Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ProductFormPage()),
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        ProductFormPage(userId: widget.user['id'] as int),
+                  ),
                 );
                 await _load();
               },
@@ -111,47 +117,41 @@ class _ProductListPageState extends State<ProductListPage> {
                                     if (value == 'edit') {
                                       await Navigator.of(context).push(
                                         MaterialPageRoute(
-                                          builder: (_) =>
-                                              ProductFormPage(product: product),
+                                          builder: (_) => ProductFormPage(
+                                            userId: widget.user['id'] as int,
+                                            product: product,
+                                          ),
                                         ),
                                       );
                                       await _load();
                                     } else if (value == 'delete') {
-                                      final confirmed =
-                                          await showDialog<bool>(
-                                            context: context,
-                                            builder: (_) => AlertDialog(
-                                              title: const Text(
-                                                'Nonaktifkan produk?',
-                                              ),
-                                              content: Text(
-                                                '${product.name} tidak akan tampil lagi di kasir.',
-                                              ),
-                                              actions: [
-                                                TextButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        context,
-                                                        false,
-                                                      ),
-                                                  child: const Text('Batal'),
-                                                ),
-                                                FilledButton(
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        context,
-                                                        true,
-                                                      ),
-                                                  child: const Text(
-                                                    'Nonaktifkan',
-                                                  ),
-                                                ),
-                                              ],
+                                      final confirmed = await showDialog<bool>(
+                                        context: context,
+                                        builder: (_) => AlertDialog(
+                                          title: const Text(
+                                            'Nonaktifkan produk?',
+                                          ),
+                                          content: Text(
+                                            '${product.name} tidak akan tampil lagi di kasir.',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(context, false),
+                                              child: const Text('Batal'),
                                             ),
-                                          );
+                                            FilledButton(
+                                              onPressed: () =>
+                                                  Navigator.pop(context, true),
+                                              child: const Text('Nonaktifkan'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
                                       if (confirmed == true) {
                                         await ProductRepository.deactivate(
-                                          product.id,
+                                          id: product.id,
+                                          userId: widget.user['id'] as int,
                                         );
                                         await _load();
                                       }

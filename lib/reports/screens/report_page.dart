@@ -1,12 +1,20 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../backup_restore/repository/backup_repository.dart';
+import '../../shared/constants/app_constants.dart';
 import '../repository/report_repository.dart';
 
 class ReportPage extends StatefulWidget {
-  const ReportPage({super.key, required this.role});
+  const ReportPage({
+    super.key,
+    required this.user,
+    required this.onRestoreCompleted,
+  });
 
-  final String role;
+  final Map<String, Object?> user;
+  final VoidCallback onRestoreCompleted;
 
   @override
   State<ReportPage> createState() => _ReportPageState();
@@ -18,7 +26,9 @@ class _ReportPageState extends State<ReportPage>
   Map<String, Object?> _sales = {};
   Map<String, Object?> _stock = {};
   List<Map<String, Object?>> _transactions = [];
+  List<File> _backups = [];
   bool _loading = true;
+  bool _backupBusy = false;
   String? _backupMessage;
 
   @override
@@ -26,6 +36,7 @@ class _ReportPageState extends State<ReportPage>
     super.initState();
     _tabs = TabController(length: 2, vsync: this);
     _load();
+    _loadBackups();
   }
 
   @override
@@ -55,20 +66,84 @@ class _ReportPageState extends State<ReportPage>
     }
   }
 
-  Future<void> _backup() async {
+  bool get _canBackup =>
+      widget.user['role'] == UserRoles.owner ||
+      widget.user['role'] == UserRoles.admin;
+
+  Future<void> _loadBackups() async {
+    if (!_canBackup) return;
     try {
-      final path = await BackupRepository.createBackup();
+      final backups = await BackupRepository.listBackups(
+        actorId: widget.user['id'] as int,
+      );
+      if (mounted) setState(() => _backups = backups);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _backupMessage = 'Gagal memuat daftar backup:\n$error');
+    }
+  }
+
+  Future<void> _backup() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final path = await BackupRepository.createBackup(
+        actorId: widget.user['id'] as int,
+      );
       if (!mounted) return;
       setState(() => _backupMessage = 'Backup tersimpan:\n$path');
+      await _loadBackups();
     } catch (error) {
       if (!mounted) return;
       setState(() => _backupMessage = 'Backup gagal:\n$error');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _restore(File backup) async {
+    if (_backupBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Pulihkan backup?'),
+        content: Text(
+          'Database saat ini akan diganti dengan ${backup.uri.pathSegments.last}. '
+          'Pastikan data terbaru sudah dibackup. Anda akan diminta masuk '
+          'kembali setelah pemulihan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Pulihkan'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _backupBusy = true);
+    try {
+      await BackupRepository.restoreBackup(
+        actorId: widget.user['id'] as int,
+        backupPath: backup.path,
+      );
+      if (!mounted) return;
+      widget.onRestoreCompleted();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _backupMessage = 'Pemulihan backup gagal:\n$error');
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final canBackup = widget.role == 'OWNER' || widget.role == 'ADMIN';
+    final canBackup = _canBackup;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Laporan & Backup'),
@@ -142,10 +217,38 @@ class _ReportPageState extends State<ReportPage>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       FilledButton(
-                        onPressed: canBackup ? _backup : null,
-                        child: const Text('Buat Backup Database'),
+                        onPressed: canBackup && !_backupBusy ? _backup : null,
+                        child: Text(
+                          _backupBusy ? 'Memproses...' : 'Buat Backup Database',
+                        ),
                       ),
                       const SizedBox(height: 16),
+                      if (canBackup) ...[
+                        const Text(
+                          'Backup lokal tersedia untuk pemulihan pada perangkat ini.',
+                        ),
+                        const SizedBox(height: 8),
+                        if (_backups.isEmpty)
+                          const Text('Belum ada file backup lokal.')
+                        else
+                          ..._backups.map(
+                            (backup) => Card(
+                              child: ListTile(
+                                title: Text(
+                                  backup.uri.pathSegments.last,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: TextButton(
+                                  onPressed: _backupBusy
+                                      ? null
+                                      : () => _restore(backup),
+                                  child: const Text('Pulihkan'),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                       if (_backupMessage != null)
                         Card(
                           child: Padding(

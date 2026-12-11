@@ -1,10 +1,18 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../constants/app_constants.dart';
+
 Future<void> migrateDatabase(Database database) async {
   final versionRows = await database.rawQuery('PRAGMA user_version');
-  final version = versionRows.isEmpty
+  var version = versionRows.isEmpty
       ? 0
       : int.parse(versionRows.first.values.first.toString());
+  if (version > databaseVersion) {
+    throw StateError(
+      'Database versi $version tidak didukung oleh aplikasi '
+      '(maksimum $databaseVersion)',
+    );
+  }
   if (version < 1) {
     await database.transaction((transaction) async {
       await transaction.execute('''
@@ -158,8 +166,9 @@ Future<void> migrateDatabase(Database database) async {
       await transaction.execute(
         'CREATE INDEX idx_transactions_client_tx_id ON transactions(client_tx_id)',
       );
+      await transaction.execute('PRAGMA user_version = 1');
     });
-    await database.execute('PRAGMA user_version = 1');
+    version = 1;
   }
   if (version < 2) {
     await database.transaction((transaction) async {
@@ -177,8 +186,9 @@ Future<void> migrateDatabase(Database database) async {
         'address': '',
         'logo': null,
       });
+      await transaction.execute('PRAGMA user_version = 2');
     });
-    await database.execute('PRAGMA user_version = 2');
+    version = 2;
   }
   if (version < 3) {
     await database.transaction((transaction) async {
@@ -208,7 +218,36 @@ Future<void> migrateDatabase(Database database) async {
       await transaction.execute(
         'CREATE INDEX idx_pos_orders_status_updated ON pos_orders(status, updated_at)',
       );
+      await transaction.execute('PRAGMA user_version = 3');
     });
-    await database.execute('PRAGMA user_version = 3');
+    version = 3;
+  }
+  if (version < 4) {
+    await database.transaction((transaction) async {
+      await transaction.execute(
+        'ALTER TABLE transactions ADD COLUMN shift_id INTEGER '
+        'REFERENCES shifts(id)',
+      );
+      await transaction.execute('''
+        UPDATE transactions
+        SET shift_id = (
+          SELECT shifts.id
+          FROM shifts
+          WHERE shifts.user_id = transactions.user_id
+            AND transactions.created_at >= shifts.opened_at
+            AND (
+              shifts.closed_at IS NULL
+              OR transactions.created_at <= shifts.closed_at
+            )
+          ORDER BY shifts.opened_at DESC, shifts.id DESC
+          LIMIT 1
+        )
+        WHERE shift_id IS NULL
+      ''');
+      await transaction.execute(
+        'CREATE INDEX idx_transactions_shift_id ON transactions(shift_id)',
+      );
+      await transaction.execute('PRAGMA user_version = 4');
+    });
   }
 }

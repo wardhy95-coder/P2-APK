@@ -41,8 +41,63 @@ class CheckoutRepository {
     return 'TX-$timestamp-$random';
   }
 
+  static int maximumAllowedDiscount(List<CartItem> items) {
+    final subtotal = items.fold<int>(0, (sum, item) => sum + item.lineTotal);
+    final minimumSubtotal = items.fold<int>(
+      0,
+      (sum, item) =>
+          sum + (item.product.minimumSellingPrice * item.quantity).round(),
+    );
+    return (subtotal - minimumSubtotal).clamp(0, subtotal);
+  }
+
+  static void validateCheckoutInput({
+    required List<CartItem> items,
+    required String clientTxId,
+    required int subtotal,
+    required int discount,
+    required int total,
+    required int amountPaid,
+    required String paymentMethod,
+  }) {
+    if (items.isEmpty) throw ArgumentError('Keranjang masih kosong');
+    if (clientTxId.trim().isEmpty) {
+      throw ArgumentError('ID transaksi wajib diisi');
+    }
+    if (!PaymentMethods.values.contains(paymentMethod)) {
+      throw ArgumentError.value(paymentMethod, 'paymentMethod');
+    }
+    if (items.any(
+      (item) =>
+          !item.quantity.isFinite ||
+          item.quantity <= 0 ||
+          item.unitPrice < item.product.minimumSellingPrice ||
+          !(item.unitPrice * item.quantity).isFinite ||
+          !(item.product.minimumSellingPrice * item.quantity).isFinite,
+    )) {
+      throw ArgumentError('Jumlah dan harga barang harus valid');
+    }
+    final computedSubtotal = items.fold<int>(
+      0,
+      (sum, item) => sum + item.lineTotal,
+    );
+    if (subtotal != computedSubtotal || discount < 0) {
+      throw ArgumentError('Rincian subtotal atau diskon tidak valid');
+    }
+    if (discount > maximumAllowedDiscount(items)) {
+      throw ArgumentError('Diskon membuat total di bawah harga minimum');
+    }
+    if (total != subtotal - discount) {
+      throw ArgumentError('Total transaksi tidak sesuai subtotal dan diskon');
+    }
+    if (amountPaid < total) {
+      throw ArgumentError('Uang yang dibayar kurang dari total');
+    }
+  }
+
   static Future<CheckoutResult> checkout({
     required List<CartItem> items,
+    required String clientTxId,
     required int subtotal,
     required int discount,
     required int total,
@@ -51,22 +106,99 @@ class CheckoutRepository {
     required int userId,
     int? heldOrderId,
   }) async {
-    if (items.isEmpty) {
-      throw ArgumentError('Keranjang masih kosong');
-    }
-    if (amountPaid < total) {
-      throw ArgumentError('Uang yang dibayar kurang dari total');
-    }
+    validateCheckoutInput(
+      items: items,
+      clientTxId: clientTxId,
+      subtotal: subtotal,
+      discount: discount,
+      total: total,
+      amountPaid: amountPaid,
+      paymentMethod: paymentMethod,
+    );
 
     final database = await AppDatabase.instance;
-    final clientTxId = createClientTxId();
     final now = DateTime.now().toIso8601String();
     final changeAmount = amountPaid - total;
 
-    final transactionId = await database.transaction((transaction) async {
+    return database.transaction((transaction) async {
+      final users = await transaction.query(
+        'users',
+        columns: ['id'],
+        where: 'id = ? AND active = 1',
+        whereArgs: [userId],
+        limit: 1,
+      );
+      if (users.isEmpty) throw StateError('Akun kasir tidak aktif');
+      final existingTransactions = await transaction.query(
+        'transactions',
+        where: 'client_tx_id = ?',
+        whereArgs: [clientTxId],
+        limit: 1,
+      );
+      if (existingTransactions.isNotEmpty) {
+        final existing = existingTransactions.first;
+        final existingItems = await transaction.query(
+          'transaction_items',
+          where: 'transaction_id = ?',
+          whereArgs: [existing['id']],
+          orderBy: 'product_id, unit_price, quantity',
+        );
+        final requestedItems = [...items]
+          ..sort((left, right) {
+            final productOrder = left.product.id.compareTo(right.product.id);
+            if (productOrder != 0) return productOrder;
+            final priceOrder = left.unitPrice.compareTo(right.unitPrice);
+            return priceOrder != 0
+                ? priceOrder
+                : left.quantity.compareTo(right.quantity);
+          });
+        final sameItems =
+            existingItems.length == requestedItems.length &&
+            List.generate(existingItems.length, (index) {
+              final saved = existingItems[index];
+              final requested = requestedItems[index];
+              return saved['product_id'] == requested.product.id &&
+                  saved['unit_price'] == requested.unitPrice &&
+                  (saved['quantity'] as num).toDouble() == requested.quantity &&
+                  saved['line_total'] == requested.lineTotal;
+            }).every((matches) => matches);
+        final sameTransaction =
+            existing['user_id'] == userId &&
+            existing['subtotal'] == subtotal &&
+            existing['discount'] == discount &&
+            existing['total'] == total &&
+            existing['payment_method'] == paymentMethod &&
+            existing['amount_paid'] == amountPaid;
+        if (!sameItems || !sameTransaction) {
+          throw StateError('ID transaksi sudah digunakan untuk data berbeda');
+        }
+        return CheckoutResult(
+          transactionId: existing['id'] as int,
+          clientTxId: clientTxId,
+          total: existing['total'] as int,
+          changeAmount: existing['change_amount'] as int,
+        );
+      }
+
+      final shiftRows = await transaction.query(
+        'shifts',
+        columns: ['id'],
+        where: 'user_id = ? AND status = ?',
+        whereArgs: [userId, ShiftStatuses.open],
+        orderBy: 'id DESC',
+        limit: 1,
+      );
+      if (shiftRows.isEmpty) {
+        throw StateError('Buka shift sebelum melakukan transaksi');
+      }
+      final shiftId = shiftRows.first['id'] as int;
+
+      final requestedQuantities = <int, double>{};
+      var minimumSubtotal = 0;
       for (final item in items) {
         final rows = await transaction.query(
           'products',
+          columns: ['id', 'name', 'stock_quantity', 'minimum_selling_price'],
           where: 'id = ? AND active = 1',
           whereArgs: [item.product.id],
           limit: 1,
@@ -75,13 +207,43 @@ class CheckoutRepository {
           throw StateError('Produk ${item.product.name} tidak aktif');
         }
         final balanceBefore = (rows.first['stock_quantity'] as num).toDouble();
-        if (balanceBefore < item.quantity) {
-          throw StateError('Stok ${item.product.name} tidak cukup');
+        final minimumSellingPrice = rows.first['minimum_selling_price'] as int;
+        if (item.unitPrice < minimumSellingPrice) {
+          throw StateError(
+            'Harga ${item.product.name} di bawah harga minimum '
+            'Rp $minimumSellingPrice',
+          );
+        }
+        requestedQuantities.update(
+          item.product.id,
+          (quantity) => quantity + item.quantity,
+          ifAbsent: () => item.quantity,
+        );
+        minimumSubtotal += (minimumSellingPrice * item.quantity).round();
+        if (!balanceBefore.isFinite) {
+          throw StateError('Saldo stok ${item.product.name} tidak valid');
+        }
+      }
+      if (discount > subtotal - minimumSubtotal) {
+        throw ArgumentError('Diskon membuat total di bawah harga minimum');
+      }
+      for (final entry in requestedQuantities.entries) {
+        final rows = await transaction.query(
+          'products',
+          columns: ['stock_quantity', 'name'],
+          where: 'id = ? AND active = 1',
+          whereArgs: [entry.key],
+          limit: 1,
+        );
+        final balance = (rows.first['stock_quantity'] as num).toDouble();
+        if (balance < entry.value) {
+          throw StateError('Stok ${rows.first['name']} tidak cukup');
         }
       }
 
       final id = await transaction.insert('transactions', {
         'client_tx_id': clientTxId,
+        'shift_id': shiftId,
         'user_id': userId,
         'subtotal': subtotal,
         'discount': discount,
@@ -89,7 +251,7 @@ class CheckoutRepository {
         'payment_method': paymentMethod,
         'amount_paid': amountPaid,
         'change_amount': changeAmount,
-        'status': 'COMPLETED',
+        'status': TransactionStatuses.completed,
         'created_at': now,
       }, conflictAlgorithm: ConflictAlgorithm.abort);
 
@@ -139,14 +301,12 @@ class CheckoutRepository {
           throw StateError('Pesanan antrian sudah tidak tersedia');
         }
       }
-      return id;
+      return CheckoutResult(
+        transactionId: id,
+        clientTxId: clientTxId,
+        total: total,
+        changeAmount: changeAmount,
+      );
     });
-
-    return CheckoutResult(
-      transactionId: transactionId,
-      clientTxId: clientTxId,
-      total: total,
-      changeAmount: changeAmount,
-    );
   }
 }

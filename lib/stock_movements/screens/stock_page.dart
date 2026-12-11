@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../products_qr/repository/product_repository.dart';
+import '../../shared/constants/app_constants.dart';
 import '../repository/stock_repository.dart';
 
 class StockPage extends StatefulWidget {
@@ -17,7 +18,13 @@ class _StockPageState extends State<StockPage>
   late final TabController _tabs;
   List<Product> _products = [];
   List<StockMovementRow> _movements = [];
+  List<Map<String, Object?>> _opnameSessions = [];
   bool _loading = true;
+
+  int get _userId => widget.user['id'] as int;
+  bool get _isManager =>
+      widget.user['role'] == UserRoles.owner ||
+      widget.user['role'] == UserRoles.admin;
 
   @override
   void initState() {
@@ -37,10 +44,14 @@ class _StockPageState extends State<StockPage>
     try {
       final products = await ProductRepository.list();
       final movements = await StockRepository.movementHistory();
+      final opnameSessions = _isManager
+          ? await StockRepository.listOpenOpnameSessions(actorId: _userId)
+          : <Map<String, Object?>>[];
       if (!mounted) return;
       setState(() {
         _products = products;
         _movements = movements;
+        _opnameSessions = opnameSessions;
         _loading = false;
       });
     } catch (error) {
@@ -52,9 +63,10 @@ class _StockPageState extends State<StockPage>
   }
 
   Future<void> _adjustProduct(Product product) async {
+    if (!_isManager) return;
     final quantityController = TextEditingController();
     final noteController = TextEditingController();
-    String movementType = 'STOCK_IN';
+    String movementType = StockMovementTypes.stockIn;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -73,15 +85,15 @@ class _StockPageState extends State<StockPage>
                     ),
                     items: const [
                       DropdownMenuItem(
-                        value: 'STOCK_IN',
+                        value: StockMovementTypes.stockIn,
                         child: Text('Stok Masuk'),
                       ),
                       DropdownMenuItem(
-                        value: 'STOCK_OUT',
+                        value: StockMovementTypes.stockOut,
                         child: Text('Stok Keluar'),
                       ),
                       DropdownMenuItem(
-                        value: 'ADJUSTMENT',
+                        value: StockMovementTypes.adjustment,
                         child: Text('Penyesuaian'),
                       ),
                     ],
@@ -139,7 +151,9 @@ class _StockPageState extends State<StockPage>
       return;
     }
     var delta = quantity;
-    if (movementType == 'STOCK_OUT' && delta > 0) delta = -delta;
+    if (movementType == StockMovementTypes.stockOut && delta > 0) {
+      delta = -delta;
+    }
     try {
       await StockRepository.adjustStock(
         productId: product.id,
@@ -160,17 +174,36 @@ class _StockPageState extends State<StockPage>
     }
   }
 
+  Future<void> _openOpname(int sessionId) async {
+    try {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OpnamePage(sessionId: sessionId, user: widget.user),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal membuka opname: $error')));
+    }
+  }
+
   Future<void> _createOpname() async {
-    final sessionId = await StockRepository.createOpnameSession(
-      mode: 'FULL',
-      openedBy: widget.user['id'] as int,
-    );
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => OpnamePage(sessionId: sessionId, user: widget.user),
-      ),
-    );
+    try {
+      final sessionId = await StockRepository.createOpnameSession(
+        mode: 'FULL',
+        openedBy: _userId,
+      );
+      if (!mounted) return;
+      await _openOpname(sessionId);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal memulai opname: $error')));
+    }
   }
 
   @override
@@ -202,7 +235,7 @@ class _StockPageState extends State<StockPage>
                       trailing: Text(
                         '${product.stockQuantity} ${product.unit}',
                       ),
-                      onTap: () => _adjustProduct(product),
+                      onTap: _isManager ? () => _adjustProduct(product) : null,
                     );
                   },
                 ),
@@ -222,11 +255,38 @@ class _StockPageState extends State<StockPage>
                     );
                   },
                 ),
-                Center(
-                  child: FilledButton(
-                    onPressed: _createOpname,
-                    child: const Text('Mulai Full Opname'),
-                  ),
+                ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (_isManager)
+                      FilledButton(
+                        onPressed: _createOpname,
+                        child: const Text('Mulai Full Opname'),
+                      ),
+                    const SizedBox(height: 12),
+                    if (_opnameSessions.isEmpty)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'Tidak ada opname yang perlu dilanjutkan',
+                          ),
+                        ),
+                      )
+                    else
+                      ..._opnameSessions.map(
+                        (session) => Card(
+                          child: ListTile(
+                            title: Text('Opname #${session['id']}'),
+                            subtitle: Text(
+                              '${session['status']} • ${session['opened_at']}',
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => _openOpname(session['id'] as int),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -256,12 +316,22 @@ class _OpnamePageState extends State<OpnamePage> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final items = await StockRepository.listOpnameItems(widget.sessionId);
-    if (!mounted) return;
-    setState(() {
-      _items = items;
-      _loading = false;
-    });
+    try {
+      final items = await StockRepository.listOpnameItems(
+        widget.sessionId,
+        actorId: widget.user['id'] as int,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Gagal memuat opname: $error')));
+    }
   }
 
   Future<void> _countItem(Map<String, Object?> item) async {
@@ -298,31 +368,66 @@ class _OpnamePageState extends State<OpnamePage> {
     }
     final counted = double.tryParse(controller.text.trim());
     controller.dispose();
-    if (counted == null) return;
-    await StockRepository.countOpnameItem(
-      itemId: item['id'] as int,
-      countedQty: counted,
-    );
-    await _load();
+    if (counted == null || !counted.isFinite || counted < 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Jumlah fisik harus angka valid nonnegatif'),
+          ),
+        );
+      }
+      return;
+    }
+    try {
+      await StockRepository.countOpnameItem(
+        itemId: item['id'] as int,
+        countedQty: counted,
+        actorId: widget.user['id'] as int,
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.toString())));
+    }
   }
 
   Future<void> _finalize() async {
-    final role = widget.user['role'] as String;
-    final pending = await StockRepository.finalizeOpname(
-      sessionId: widget.sessionId,
-      tolerance: role == 'OWNER' ? 1000000 : 1,
-      finalizerId: widget.user['id'] as int,
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          pending
-              ? 'Finalisasi tertunda: selisih diluar toleransi'
-              : 'Stok opname berhasil diselesaikan',
+    try {
+      final pending = await StockRepository.finalizeOpname(
+        sessionId: widget.sessionId,
+        finalizerId: widget.user['id'] as int,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            pending
+                ? 'Menunggu persetujuan Owner untuk selisih lebih dari 1 unit'
+                : 'Stok opname berhasil diselesaikan',
+          ),
         ),
-      ),
-    );
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.toString())));
+    }
+  }
+
+  Future<void> _approveVariance(Map<String, Object?> item) async {
+    try {
+      await StockRepository.approveOpnameVariance(
+        itemId: item['id'] as int,
+        ownerId: widget.user['id'] as int,
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.toString())));
+    }
   }
 
   @override
@@ -331,7 +436,10 @@ class _OpnamePageState extends State<OpnamePage> {
       appBar: AppBar(
         title: Text('Opname #${widget.sessionId}'),
         actions: [
-          TextButton(onPressed: _finalize, child: const Text('Finalisasi')),
+          TextButton(
+            onPressed: _loading ? null : _finalize,
+            child: const Text('Finalisasi'),
+          ),
         ],
       ),
       body: _loading
@@ -341,15 +449,28 @@ class _OpnamePageState extends State<OpnamePage> {
               itemBuilder: (_, index) {
                 final item = _items[index];
                 final variance = item['variance'];
+                final needsApproval =
+                    variance != null &&
+                    (variance as num).abs() > 1 &&
+                    item['approved_by'] == null;
                 return ListTile(
                   title: Text(item['product_name'] as String),
                   subtitle: Text(
                     'Sistem: ${item['system_qty']} • Fisik: ${item['counted_qty'] ?? '-'}',
                   ),
-                  trailing: Text(
-                    variance == null ? 'Belum dihitung' : 'Selisih $variance',
-                  ),
-                  onTap: () => _countItem(item),
+                  trailing:
+                      needsApproval && widget.user['role'] == UserRoles.owner
+                      ? TextButton(
+                          onPressed: () => _approveVariance(item),
+                          child: const Text('Setujui selisih'),
+                        )
+                      : Text(
+                          variance == null
+                              ? 'Belum dihitung'
+                              : 'Selisih $variance'
+                                    '${item['approved_by'] == null ? '' : ' • Disetujui'}',
+                        ),
+                  onTap: _loading ? null : () => _countItem(item),
                 );
               },
             ),

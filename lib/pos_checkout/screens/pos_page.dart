@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../products_qr/repository/product_repository.dart';
+import '../../shared/constants/app_constants.dart';
 import '../../shared/printer/printer_settings_page.dart';
 import '../../shared/printer/receipt_printer_service.dart';
 import '../../shared/widgets/app_form_field.dart';
@@ -26,6 +27,9 @@ class _PosPageState extends State<PosPage> {
   Future<void> _cartPersistence = Future<void>.value();
   bool _loading = true;
   bool _savingOrder = false;
+  bool _checkoutInProgress = false;
+  bool _cartPersistenceFailed = false;
+  String? _pendingClientTxId;
   String _search = '';
 
   @override
@@ -53,8 +57,10 @@ class _PosPageState extends State<PosPage> {
     if (orderId == null) return;
     final items = List<CartItem>.unmodifiable(_cart);
     final label = _activeOrderLabel;
-    final previous = _cartPersistence;
-    final save = previous.catchError((_) {}).then((_) async {
+    final previous = _cartPersistenceFailed
+        ? Future<void>.value()
+        : _cartPersistence;
+    final save = previous.then((_) async {
       await OrderQueueRepository.updateHeldOrder(
         orderId: orderId,
         customerLabel: label,
@@ -64,13 +70,35 @@ class _PosPageState extends State<PosPage> {
     _cartPersistence = save;
     try {
       await save;
+      _cartPersistenceFailed = false;
       await _loadQueue();
     } catch (error) {
+      _cartPersistenceFailed = true;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Gagal menyimpan perubahan pesanan: $error')),
       );
     }
+  }
+
+  Future<void> _ensureActiveOrderPersisted() async {
+    final orderId = _activeOrderId;
+    if (orderId == null) {
+      await _cartPersistence;
+      return;
+    }
+    if (!_cartPersistenceFailed) {
+      await _cartPersistence;
+      return;
+    }
+    await OrderQueueRepository.updateHeldOrder(
+      orderId: orderId,
+      customerLabel: _activeOrderLabel,
+      items: List<CartItem>.unmodifiable(_cart),
+    );
+    _cartPersistence = Future<void>.value();
+    _cartPersistenceFailed = false;
+    await _loadQueue();
   }
 
   Future<void> _loadProducts() async {
@@ -93,6 +121,8 @@ class _PosPageState extends State<PosPage> {
   int get _subtotal =>
       _cart.fold(0, (subtotal, item) => subtotal + item.lineTotal);
 
+  int get _maximumDiscount => CheckoutRepository.maximumAllowedDiscount(_cart);
+
   String _formatQuantity(double quantity) {
     return quantity == quantity.roundToDouble()
         ? quantity.toStringAsFixed(0)
@@ -100,6 +130,7 @@ class _PosPageState extends State<PosPage> {
   }
 
   Future<void> _addProduct(Product product) async {
+    if (_checkoutInProgress) return;
     if (product.stockQuantity <= 0) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Stok produk habis')));
@@ -117,6 +148,7 @@ class _PosPageState extends State<PosPage> {
         return;
       }
       setState(() {
+        _pendingClientTxId = null;
         _cart[existingIndex] = CartItem(
           product: existing.product,
           quantity: existing.quantity + 1,
@@ -127,6 +159,7 @@ class _PosPageState extends State<PosPage> {
       return;
     }
     setState(() {
+      _pendingClientTxId = null;
       _cart.add(
         CartItem(
           product: product,
@@ -139,11 +172,16 @@ class _PosPageState extends State<PosPage> {
   }
 
   Future<void> _removeItem(CartItem item) async {
-    setState(() => _cart.remove(item));
+    if (_checkoutInProgress) return;
+    setState(() {
+      _pendingClientTxId = null;
+      _cart.remove(item);
+    });
     await _persistActiveOrder();
   }
 
   Future<void> _changeQuantity(CartItem item, int delta) async {
+    if (_checkoutInProgress) return;
     final index = _cart.indexOf(item);
     if (index < 0) return;
     final nextQuantity = item.quantity + delta;
@@ -158,6 +196,7 @@ class _PosPageState extends State<PosPage> {
       return;
     }
     setState(() {
+      _pendingClientTxId = null;
       _cart[index] = CartItem(
         product: item.product,
         quantity: nextQuantity,
@@ -168,7 +207,7 @@ class _PosPageState extends State<PosPage> {
   }
 
   Future<bool> _saveCurrentOrder() async {
-    if (_cart.isEmpty) return false;
+    if (_cart.isEmpty || _checkoutInProgress) return false;
     final labelController = TextEditingController(
       text: _activeOrderId == null ? '' : _activeOrderLabel,
     );
@@ -204,7 +243,7 @@ class _PosPageState extends State<PosPage> {
 
     setState(() => _savingOrder = true);
     try {
-      await _cartPersistence.catchError((_) {});
+      await _ensureActiveOrderPersisted();
       final items = List<CartItem>.unmodifiable(_cart);
       if (_activeOrderId == null) {
         await OrderQueueRepository.createHeldOrder(
@@ -222,6 +261,7 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return false;
       setState(() {
         _cart.clear();
+        _pendingClientTxId = null;
         _activeOrderId = null;
         _activeOrderLabel = 'Pesanan baru';
         _savingOrder = false;
@@ -248,7 +288,7 @@ class _PosPageState extends State<PosPage> {
       if (!saved || !mounted) return;
     }
     try {
-      await _cartPersistence.catchError((_) {});
+      await _ensureActiveOrderPersisted();
       final orders = await OrderQueueRepository.listHeldOrders();
       if (!mounted) return;
       setState(() => _queuedOrders = orders);
@@ -338,6 +378,7 @@ class _PosPageState extends State<PosPage> {
       final order = await OrderQueueRepository.loadOrder(orderId);
       if (!mounted) return;
       setState(() {
+        _pendingClientTxId = null;
         _activeOrderId = order.id;
         _activeOrderLabel = order.customerLabel;
         _cart
@@ -381,6 +422,7 @@ class _PosPageState extends State<PosPage> {
       if (!mounted) return;
       if (_activeOrderId == order.id) {
         setState(() {
+          _pendingClientTxId = null;
           _activeOrderId = null;
           _activeOrderLabel = 'Pesanan baru';
           _cart.clear();
@@ -470,18 +512,19 @@ class _PosPageState extends State<PosPage> {
   }
 
   Future<void> _checkout() async {
-    if (_cart.isEmpty) return;
+    if (_cart.isEmpty || _checkoutInProgress) return;
+    setState(() => _checkoutInProgress = true);
     final paymentController = TextEditingController(text: _subtotal.toString());
     final discountController = TextEditingController(text: '0');
     final paymentFormKey = GlobalKey<FormState>();
-    String paymentMethod = 'TUNAI';
+    String paymentMethod = PaymentMethods.cash;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             final discount = int.tryParse(discountController.text.trim()) ?? 0;
-            final total = (_subtotal - discount).clamp(0, 999999999);
+            final total = _subtotal - discount;
             final enteredAmount = int.tryParse(paymentController.text.trim());
             final amountPaid = enteredAmount ?? 0;
             final changeAmount = amountPaid - total;
@@ -491,7 +534,7 @@ class _PosPageState extends State<PosPage> {
             final paymentValid =
                 enteredDiscount != null &&
                 discount >= 0 &&
-                discount <= _subtotal &&
+                discount <= _maximumDiscount &&
                 enteredAmount != null &&
                 amountPaid >= total;
             return AlertDialog(
@@ -516,8 +559,9 @@ class _PosPageState extends State<PosPage> {
                           if (discount == null) {
                             return 'Masukkan diskon dalam angka bulat';
                           }
-                          if (discount < 0 || discount > _subtotal) {
-                            return 'Diskon harus antara Rp 0 dan Rp $_subtotal';
+                          if (discount < 0 || discount > _maximumDiscount) {
+                            return 'Diskon maksimal Rp $_maximumDiscount '
+                                'agar harga minimum tetap terpenuhi';
                           }
                           return null;
                         },
@@ -547,15 +591,21 @@ class _PosPageState extends State<PosPage> {
                         ),
                         items: const [
                           DropdownMenuItem(
-                            value: 'TUNAI',
+                            value: PaymentMethods.cash,
                             child: Text('Tunai'),
                           ),
-                          DropdownMenuItem(value: 'QRIS', child: Text('QRIS')),
                           DropdownMenuItem(
-                            value: 'TRANSFER',
+                            value: PaymentMethods.qris,
+                            child: Text('QRIS'),
+                          ),
+                          DropdownMenuItem(
+                            value: PaymentMethods.transfer,
                             child: Text('Transfer'),
                           ),
-                          DropdownMenuItem(value: 'EDC', child: Text('EDC')),
+                          DropdownMenuItem(
+                            value: PaymentMethods.edc,
+                            child: Text('EDC'),
+                          ),
                         ],
                         onChanged: (value) {
                           if (value != null) {
@@ -613,33 +663,40 @@ class _PosPageState extends State<PosPage> {
     if (confirmed != true) {
       paymentController.dispose();
       discountController.dispose();
+      if (mounted) setState(() => _checkoutInProgress = false);
       return;
     }
 
     final discount = int.tryParse(discountController.text.trim()) ?? 0;
-    final total = (_subtotal - discount).clamp(0, 999999999);
+    final total = _subtotal - discount;
     final amountPaid = int.tryParse(paymentController.text.trim()) ?? 0;
     final subtotal = _subtotal;
     final receiptItems = List<CartItem>.unmodifiable(_cart);
-    await _cartPersistence.catchError((_) {});
+    final heldOrderId = _activeOrderId;
+    final clientTxId = _pendingClientTxId ??=
+        CheckoutRepository.createClientTxId();
     paymentController.dispose();
     discountController.dispose();
     try {
+      await _ensureActiveOrderPersisted();
       final result = await CheckoutRepository.checkout(
         items: receiptItems,
+        clientTxId: clientTxId,
         subtotal: subtotal,
         discount: discount,
         total: total,
         amountPaid: amountPaid,
         paymentMethod: paymentMethod,
         userId: widget.user['id'] as int,
-        heldOrderId: _activeOrderId,
+        heldOrderId: heldOrderId,
       );
       if (!mounted) return;
       setState(() {
         _cart.clear();
+        _pendingClientTxId = null;
         _activeOrderId = null;
         _activeOrderLabel = 'Pesanan baru';
+        _checkoutInProgress = false;
       });
       await _loadProducts();
       await _loadQueue();
@@ -683,6 +740,7 @@ class _PosPageState extends State<PosPage> {
       );
     } catch (error) {
       if (!mounted) return;
+      setState(() => _checkoutInProgress = false);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error.toString())));
     }
@@ -884,7 +942,9 @@ class _PosPageState extends State<PosPage> {
                                 IconButton(
                                   tooltip: 'Kurangi jumlah',
                                   visualDensity: VisualDensity.compact,
-                                  onPressed: () => _changeQuantity(item, -1),
+                                  onPressed: _checkoutInProgress
+                                      ? null
+                                      : () => _changeQuantity(item, -1),
                                   icon: const Icon(Icons.remove),
                                 ),
                                 SizedBox(
@@ -906,7 +966,9 @@ class _PosPageState extends State<PosPage> {
                                 IconButton(
                                   tooltip: 'Tambah jumlah',
                                   visualDensity: VisualDensity.compact,
-                                  onPressed: () => _changeQuantity(item, 1),
+                                  onPressed: _checkoutInProgress
+                                      ? null
+                                      : () => _changeQuantity(item, 1),
                                   icon: const Icon(Icons.add),
                                 ),
                               ],
@@ -940,7 +1002,8 @@ class _PosPageState extends State<PosPage> {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: _cart.isEmpty || _savingOrder
+                      onPressed:
+                          _cart.isEmpty || _savingOrder || _checkoutInProgress
                           ? null
                           : _saveCurrentOrder,
                       icon: const Icon(Icons.bookmark_add_outlined),
@@ -950,11 +1013,14 @@ class _PosPageState extends State<PosPage> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton.icon(
-                      onPressed: _cart.isEmpty || _savingOrder
+                      onPressed:
+                          _cart.isEmpty || _savingOrder || _checkoutInProgress
                           ? null
                           : _checkout,
                       icon: const Icon(Icons.payments_outlined),
-                      label: const Text('Bayar'),
+                      label: Text(
+                        _checkoutInProgress ? 'Memproses...' : 'Bayar',
+                      ),
                     ),
                   ),
                 ],
@@ -986,7 +1052,7 @@ class _PosPageState extends State<PosPage> {
         actions: [
           IconButton(
             tooltip: 'Antrian pelanggan (${_queuedOrders.length})',
-            onPressed: _openOrderQueue,
+            onPressed: _checkoutInProgress ? null : _openOrderQueue,
             icon: Badge(
               isLabelVisible: _queuedOrders.isNotEmpty,
               label: Text('${_queuedOrders.length}'),
@@ -995,7 +1061,7 @@ class _PosPageState extends State<PosPage> {
           ),
           IconButton(
             tooltip: 'Pindai produk',
-            onPressed: _scanProduct,
+            onPressed: _checkoutInProgress ? null : _scanProduct,
             icon: const Icon(Icons.qr_code_scanner),
           ),
           IconButton(

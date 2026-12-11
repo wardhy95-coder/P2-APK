@@ -1,3 +1,5 @@
+import 'package:sqflite/sqflite.dart';
+
 import '../../shared/constants/app_constants.dart';
 import '../../shared/sqlite/database.dart';
 
@@ -32,9 +34,17 @@ class StockRepository {
     ].contains(movementType)) {
       throw ArgumentError.value(movementType, 'movementType');
     }
+    if (!quantityDelta.isFinite || quantityDelta == 0) {
+      throw ArgumentError.value(quantityDelta, 'quantityDelta');
+    }
+    if ((movementType == StockMovementTypes.stockIn && quantityDelta < 0) ||
+        (movementType == StockMovementTypes.stockOut && quantityDelta > 0)) {
+      throw ArgumentError('Arah perubahan stok tidak sesuai jenis mutasi');
+    }
 
     final database = await AppDatabase.instance;
     await database.transaction((transaction) async {
+      await _requireInventoryManager(transaction, userId);
       final rows = await transaction.query(
         'products',
         columns: ['stock_quantity', 'name'],
@@ -104,9 +114,10 @@ class StockRepository {
   }) async {
     final database = await AppDatabase.instance;
     return database.transaction((transaction) async {
+      await _requireInventoryManager(transaction, openedBy);
       final sessionId = await transaction.insert('stock_opname_sessions', {
         'mode': mode,
-        'status': 'OPEN',
+        'status': OpnameStatuses.open,
         'opened_by': openedBy,
         'opened_at': DateTime.now().toIso8601String(),
       });
@@ -127,32 +138,69 @@ class StockRepository {
     });
   }
 
+  static Future<List<Map<String, Object?>>> listOpenOpnameSessions({
+    required int actorId,
+  }) async {
+    final database = await AppDatabase.instance;
+    await _requireInventoryManager(database, actorId);
+    final rows = await database.query(
+      'stock_opname_sessions',
+      where: 'status IN (?, ?)',
+      whereArgs: [OpnameStatuses.open, OpnameStatuses.pendingOwnerApproval],
+      orderBy: 'opened_at DESC',
+    );
+    return rows
+        .map((row) => Map<String, Object?>.from(row))
+        .toList(growable: false);
+  }
+
   static Future<void> countOpnameItem({
     required int itemId,
     required double countedQty,
+    required int actorId,
   }) async {
+    if (!countedQty.isFinite || countedQty < 0) {
+      throw ArgumentError.value(countedQty, 'countedQty');
+    }
     final database = await AppDatabase.instance;
-    final rows = await database.query(
-      'stock_opname_items',
-      columns: ['system_qty'],
-      where: 'id = ?',
-      whereArgs: [itemId],
-      limit: 1,
-    );
-    if (rows.isEmpty) throw StateError('Item opname tidak ditemukan');
-    final systemQty = (rows.first['system_qty'] as num).toDouble();
-    await database.update(
-      'stock_opname_items',
-      {'counted_qty': countedQty, 'variance': countedQty - systemQty},
-      where: 'id = ?',
-      whereArgs: [itemId],
-    );
+    await database.transaction((transaction) async {
+      await _requireInventoryManager(transaction, actorId);
+      final rows = await transaction.rawQuery(
+        '''
+        SELECT oi.system_qty, sessions.status
+        FROM stock_opname_items oi
+        JOIN stock_opname_sessions sessions ON sessions.id = oi.session_id
+        WHERE oi.id = ?
+        ''',
+        [itemId],
+      );
+      if (rows.isEmpty ||
+          ![
+            OpnameStatuses.open,
+            OpnameStatuses.pendingOwnerApproval,
+          ].contains(rows.first['status'])) {
+        throw StateError('Item opname tidak tersedia untuk dihitung');
+      }
+      final systemQty = (rows.first['system_qty'] as num).toDouble();
+      await transaction.update(
+        'stock_opname_items',
+        {
+          'counted_qty': countedQty,
+          'variance': countedQty - systemQty,
+          'approved_by': null,
+        },
+        where: 'id = ?',
+        whereArgs: [itemId],
+      );
+    });
   }
 
   static Future<List<Map<String, Object?>>> listOpnameItems(
-    int sessionId,
-  ) async {
+    int sessionId, {
+    required int actorId,
+  }) async {
     final database = await AppDatabase.instance;
+    await _requireInventoryManager(database, actorId);
     final rows = await database.rawQuery(
       '''
       SELECT oi.id, oi.product_id, oi.system_qty, oi.counted_qty,
@@ -171,36 +219,51 @@ class StockRepository {
 
   static Future<bool> finalizeOpname({
     required int sessionId,
-    required double tolerance,
     required int finalizerId,
   }) async {
     final database = await AppDatabase.instance;
     return database.transaction((transaction) async {
+      await _requireInventoryManager(transaction, finalizerId);
+      final sessions = await transaction.query(
+        'stock_opname_sessions',
+        columns: ['id'],
+        where: 'id = ? AND status IN (?, ?)',
+        whereArgs: [
+          sessionId,
+          OpnameStatuses.open,
+          OpnameStatuses.pendingOwnerApproval,
+        ],
+        limit: 1,
+      );
+      if (sessions.isEmpty) {
+        throw StateError('Sesi opname tidak tersedia untuk difinalisasi');
+      }
       final items = await transaction.rawQuery(
         '''
         SELECT oi.id, oi.product_id, oi.system_qty, oi.counted_qty,
                oi.variance, oi.approved_by
         FROM stock_opname_items oi
-        WHERE oi.session_id = ? AND oi.counted_qty IS NOT NULL
+        WHERE oi.session_id = ?
         ''',
         [sessionId],
       );
-      var pendingApproval = false;
-      for (final item in items) {
+      if (items.isEmpty || items.any((item) => item['counted_qty'] == null)) {
+        throw StateError('Hitung semua produk sebelum finalisasi opname');
+      }
+      final pendingApproval = items.any((item) {
         final variance = (item['variance'] as num).toDouble();
-        final approvedBy = item['approved_by'] as int?;
-        if (variance.abs() <= tolerance) {
-          await transaction.update(
-            'stock_opname_items',
-            {'approved_by': finalizerId},
-            where: 'id = ?',
-            whereArgs: [item['id']],
-          );
-        } else if (approvedBy == null) {
-          pendingApproval = true;
-          continue;
-        }
-
+        return variance.abs() > 1 && item['approved_by'] == null;
+      });
+      if (pendingApproval) {
+        await transaction.update(
+          'stock_opname_sessions',
+          {'status': OpnameStatuses.pendingOwnerApproval},
+          where: 'id = ?',
+          whereArgs: [sessionId],
+        );
+        return true;
+      }
+      for (final item in items) {
         final productId = item['product_id'] as int;
         final countedQty = (item['counted_qty'] as num).toDouble();
         final rows = await transaction.query(
@@ -237,16 +300,14 @@ class StockRepository {
       await transaction.update(
         'stock_opname_sessions',
         {
-          'status': pendingApproval ? 'PENDING_OWNER_APPROVAL' : 'FINALIZED',
-          'finalized_at': pendingApproval
-              ? null
-              : DateTime.now().toIso8601String(),
-          'finalized_by': pendingApproval ? null : finalizerId,
+          'status': OpnameStatuses.finalized,
+          'finalized_at': DateTime.now().toIso8601String(),
+          'finalized_by': finalizerId,
         },
         where: 'id = ?',
         whereArgs: [sessionId],
       );
-      return pendingApproval;
+      return false;
     });
   }
 
@@ -255,11 +316,54 @@ class StockRepository {
     required int ownerId,
   }) async {
     final database = await AppDatabase.instance;
-    await database.update(
-      'stock_opname_items',
-      {'approved_by': ownerId},
-      where: 'id = ?',
-      whereArgs: [itemId],
+    await database.transaction((transaction) async {
+      final owners = await transaction.query(
+        'users',
+        columns: ['id'],
+        where: 'id = ? AND role = ? AND active = 1',
+        whereArgs: [ownerId, UserRoles.owner],
+        limit: 1,
+      );
+      if (owners.isEmpty) {
+        throw StateError(
+          'Persetujuan selisih hanya dapat dilakukan Owner aktif',
+        );
+      }
+      final items = await transaction.rawQuery(
+        '''
+        SELECT oi.variance
+        FROM stock_opname_items oi
+        JOIN stock_opname_sessions sessions ON sessions.id = oi.session_id
+        WHERE oi.id = ? AND oi.counted_qty IS NOT NULL
+          AND sessions.status = ?
+        ''',
+        [itemId, OpnameStatuses.pendingOwnerApproval],
+      );
+      if (items.isEmpty || (items.first['variance'] as num).abs() <= 1) {
+        throw StateError('Item tidak memerlukan persetujuan Owner');
+      }
+      await transaction.update(
+        'stock_opname_items',
+        {'approved_by': ownerId},
+        where: 'id = ?',
+        whereArgs: [itemId],
+      );
+    });
+  }
+
+  static Future<void> _requireInventoryManager(
+    DatabaseExecutor database,
+    int userId,
+  ) async {
+    final users = await database.query(
+      'users',
+      columns: ['id'],
+      where: 'id = ? AND active = 1 AND role IN (?, ?)',
+      whereArgs: [userId, UserRoles.owner, UserRoles.admin],
+      limit: 1,
     );
+    if (users.isEmpty) {
+      throw StateError('Mutasi stok hanya tersedia untuk Owner/Admin aktif');
+    }
   }
 }

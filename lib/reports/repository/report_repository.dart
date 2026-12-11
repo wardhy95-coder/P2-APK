@@ -1,14 +1,18 @@
+import '../../shared/constants/app_constants.dart';
 import '../../shared/sqlite/database.dart';
 
 class ReportRepository {
   static Future<Map<String, Object?>> salesSummary() async {
     final database = await AppDatabase.instance;
-    final rows = await database.rawQuery('''
+    final rows = await database.rawQuery(
+      '''
       SELECT COALESCE(SUM(total), 0) AS sales_total,
              COUNT(*) AS transaction_count
       FROM transactions
-      WHERE status = 'COMPLETED'
-      ''');
+      WHERE status = ?
+      ''',
+      [TransactionStatuses.completed],
+    );
     final row = rows.first;
     return {
       'sales_total': (row['sales_total'] as num).toInt(),

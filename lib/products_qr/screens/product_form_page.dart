@@ -5,8 +5,9 @@ import '../../shared/widgets/app_form_field.dart';
 import '../repository/product_repository.dart';
 
 class ProductFormPage extends StatefulWidget {
-  const ProductFormPage({super.key, this.product});
+  const ProductFormPage({super.key, required this.userId, this.product});
 
+  final int userId;
   final Product? product;
 
   @override
@@ -109,6 +110,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
       final product = widget.product;
       if (product == null) {
         await ProductRepository.create(
+          userId: widget.userId,
           sku: _skuController.text,
           barcode: _barcodeController.text,
           name: _nameController.text,
@@ -121,6 +123,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
         );
       } else {
         await ProductRepository.update(
+          userId: widget.userId,
           id: product.id,
           sku: _skuController.text,
           barcode: _barcodeController.text,

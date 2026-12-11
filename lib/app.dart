@@ -347,7 +347,9 @@ class _DashboardPageState extends State<DashboardPage> {
               title: 'Master Produk',
               subtitle: 'Kelola produk dan harga',
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => ProductListPage(role: role)),
+                MaterialPageRoute(
+                  builder: (_) => ProductListPage(user: widget.user),
+                ),
               ),
             ),
             _DashboardMenuCard(
@@ -372,9 +374,14 @@ class _DashboardPageState extends State<DashboardPage> {
               icon: Icons.bar_chart_outlined,
               title: 'Laporan & Backup',
               subtitle: 'Rekap penjualan dan data',
-              onTap: () => Navigator.of(
-                context,
-              ).push(MaterialPageRoute(builder: (_) => ReportPage(role: role))),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ReportPage(
+                    user: widget.user,
+                    onRestoreCompleted: widget.onLogout,
+                  ),
+                ),
+              ),
             ),
           ],
         );

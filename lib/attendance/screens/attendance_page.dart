@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/constants/app_constants.dart';
 import '../repository/attendance_repository.dart';
 
 class AttendancePage extends StatefulWidget {
@@ -15,15 +16,19 @@ class _AttendancePageState extends State<AttendancePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   List<Map<String, Object?>> _history = [];
+  List<Map<String, Object?>> _pendingHandovers = [];
   Map<String, Object?>? _openShift;
   bool _loading = true;
 
   int get _userId => widget.user['id'] as int;
+  bool get _canReceiveHandover =>
+      widget.user['role'] == UserRoles.owner ||
+      widget.user['role'] == UserRoles.admin;
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(length: _canReceiveHandover ? 3 : 2, vsync: this);
     _load();
   }
 
@@ -38,9 +43,13 @@ class _AttendancePageState extends State<AttendancePage>
     try {
       final history = await AttendanceRepository.history(_userId);
       final openShift = await AttendanceRepository.openShift(_userId);
+      final pendingHandovers = _canReceiveHandover
+          ? await AttendanceRepository.pendingHandovers(actorId: _userId)
+          : <Map<String, Object?>>[];
       if (!mounted) return;
       setState(() {
         _history = history;
+        _pendingHandovers = pendingHandovers;
         _openShift = openShift;
         _loading = false;
       });
@@ -96,8 +105,16 @@ class _AttendancePageState extends State<AttendancePage>
       controller.dispose();
       return;
     }
-    final openingCash = int.tryParse(controller.text.trim()) ?? 0;
+    final openingCash = int.tryParse(controller.text.trim());
     controller.dispose();
+    if (openingCash == null || openingCash < 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Modal awal harus angka nonnegatif')),
+        );
+      }
+      return;
+    }
     try {
       await AttendanceRepository.openShiftSession(
         userId: _userId,
@@ -143,7 +160,14 @@ class _AttendancePageState extends State<AttendancePage>
     }
     final countedCash = int.tryParse(controller.text.trim());
     controller.dispose();
-    if (countedCash == null) return;
+    if (countedCash == null || countedCash < 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Uang fisik harus angka nonnegatif')),
+        );
+      }
+      return;
+    }
     try {
       final result = await AttendanceRepository.closeShift(
         userId: _userId,
@@ -175,6 +199,89 @@ class _AttendancePageState extends State<AttendancePage>
     }
   }
 
+  Future<void> _receiveHandover(Map<String, Object?> handover) async {
+    final controller = TextEditingController(
+      text: handover['submitted_cash'].toString(),
+    );
+    final received = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Terima setoran #${handover['id']}'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Uang yang diterima',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Konfirmasi penerimaan'),
+          ),
+        ],
+      ),
+    );
+    if (received != true) {
+      controller.dispose();
+      return;
+    }
+    final amount = int.tryParse(controller.text.trim());
+    controller.dispose();
+    if (amount == null || amount < 0) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Jumlah diterima harus angka nonnegatif'),
+          ),
+        );
+      }
+      return;
+    }
+    try {
+      await AttendanceRepository.receiveHandover(
+        actorId: _userId,
+        handoverId: handover['id'] as int,
+        receivedCash: amount,
+      );
+      await _load();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.toString())));
+    }
+  }
+
+  Widget _buildHandoverTab() {
+    if (_pendingHandovers.isEmpty) {
+      return const Center(child: Text('Tidak ada setoran menunggu penerimaan'));
+    }
+    return ListView.builder(
+      itemCount: _pendingHandovers.length,
+      itemBuilder: (_, index) {
+        final handover = _pendingHandovers[index];
+        return Card(
+          child: ListTile(
+            title: Text(handover['cashier_name'] as String),
+            subtitle: Text(
+              'Shift #${handover['shift_id']} • ${handover['submitted_at']}',
+            ),
+            trailing: TextButton(
+              onPressed: () => _receiveHandover(handover),
+              child: const Text('Terima'),
+            ),
+            leading: Text('Rp ${handover['submitted_cash']}'),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -182,9 +289,10 @@ class _AttendancePageState extends State<AttendancePage>
         title: const Text('Absensi & Shift'),
         bottom: TabBar(
           controller: _tabs,
-          tabs: const [
-            Tab(text: 'Absensi'),
-            Tab(text: 'Shift'),
+          tabs: [
+            const Tab(text: 'Absensi'),
+            const Tab(text: 'Shift'),
+            if (_canReceiveHandover) const Tab(text: 'Setoran'),
           ],
         ),
       ),
@@ -201,14 +309,16 @@ class _AttendancePageState extends State<AttendancePage>
                         children: [
                           Expanded(
                             child: FilledButton(
-                              onPressed: () => _record('CHECK_IN'),
+                              onPressed: () =>
+                                  _record(AttendanceEventTypes.checkIn),
                               child: const Text('Absen Masuk'),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: OutlinedButton(
-                              onPressed: () => _record('CHECK_OUT'),
+                              onPressed: () =>
+                                  _record(AttendanceEventTypes.checkOut),
                               child: const Text('Absen Pulang'),
                             ),
                           ),
@@ -254,6 +364,7 @@ class _AttendancePageState extends State<AttendancePage>
                     ],
                   ),
                 ),
+                if (_canReceiveHandover) _buildHandoverTab(),
               ],
             ),
     );
