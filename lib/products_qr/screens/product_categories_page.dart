@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/constants/app_constants.dart';
 import '../repository/product_repository.dart';
+import '../widgets/category_name_dialog.dart';
 
 class ProductCategoriesPage extends StatefulWidget {
   const ProductCategoriesPage({super.key, required this.user});
@@ -22,6 +23,17 @@ class _ProductCategoriesPageState extends State<ProductCategoriesPage> {
   @override
   void initState() {
     super.initState();
+    ProductRepository.categoriesRevision.addListener(_onCategoriesChanged);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    ProductRepository.categoriesRevision.removeListener(_onCategoriesChanged);
+    super.dispose();
+  }
+
+  void _onCategoriesChanged() {
     _load();
   }
 
@@ -44,41 +56,10 @@ class _ProductCategoriesPageState extends State<ProductCategoriesPage> {
   }
 
   Future<void> _editCategory([ProductCategory? category]) async {
-    final controller = TextEditingController(text: category?.name ?? '');
-    final formKey = GlobalKey<FormState>();
-    final name = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(category == null ? 'Tambah kategori' : 'Ubah kategori'),
-        content: Form(
-          key: formKey,
-          child: TextFormField(
-            controller: controller,
-            autofocus: true,
-            maxLength: 80,
-            decoration: const InputDecoration(labelText: 'Nama kategori'),
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Nama kategori wajib diisi'
-                : null,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState?.validate() ?? false) {
-                Navigator.pop(dialogContext, controller.text.trim());
-              }
-            },
-            child: const Text('Simpan'),
-          ),
-        ],
-      ),
+    final name = await showCategoryNameDialog(
+      context,
+      initialName: category?.name,
     );
-    controller.dispose();
     if (name == null) return;
     try {
       if (category == null) {
@@ -90,7 +71,6 @@ class _ProductCategoriesPageState extends State<ProductCategoriesPage> {
           name: name,
         );
       }
-      await _load();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -122,7 +102,6 @@ class _ProductCategoriesPageState extends State<ProductCategoriesPage> {
     if (confirmed != true) return;
     try {
       await ProductRepository.deleteCategory(userId: _userId, id: category.id);
-      await _load();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

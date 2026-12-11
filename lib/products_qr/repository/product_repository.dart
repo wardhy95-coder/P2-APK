@@ -135,6 +135,7 @@ class ProductRepository {
     final now = DateTime.now().toIso8601String();
     await database.transaction((transaction) async {
       await _requireProductManager(transaction, userId);
+      await _assertCategoryNameAvailable(transaction, normalized);
       final categoryId = await transaction.insert('product_categories', {
         'name': normalized,
         'created_at': now,
@@ -162,6 +163,11 @@ class ProductRepository {
     final now = DateTime.now().toIso8601String();
     await database.transaction((transaction) async {
       await _requireProductManager(transaction, userId);
+      await _assertCategoryNameAvailable(
+        transaction,
+        normalized,
+        exceptCategoryId: id,
+      );
       final updated = await transaction.update(
         'product_categories',
         {'name': normalized, 'updated_at': now},
@@ -396,6 +402,23 @@ class ProductRepository {
       throw ArgumentError('Nama kategori wajib diisi (maksimal 80 karakter)');
     }
     return normalized;
+  }
+
+  static Future<void> _assertCategoryNameAvailable(
+    DatabaseExecutor transaction,
+    String name, {
+    int? exceptCategoryId,
+  }) async {
+    final duplicate = await transaction.query(
+      'product_categories',
+      columns: ['id'],
+      where: exceptCategoryId == null ? 'name = ?' : 'name = ? AND id != ?',
+      whereArgs: exceptCategoryId == null ? [name] : [name, exceptCategoryId],
+      limit: 1,
+    );
+    if (duplicate.isNotEmpty) {
+      throw StateError('Kategori "$name" sudah ada');
+    }
   }
 
   static Future<String> _copyPhotoIntoAppDirectory(String sourcePath) async {

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../add_ons/repository/add_on_repository.dart';
 import '../../products_qr/repository/product_repository.dart';
 import '../../products_qr/screens/product_photo.dart';
+import '../../products_qr/widgets/category_name_dialog.dart';
 import '../../shared/constants/app_constants.dart';
 import '../../shared/printer/printer_settings_page.dart';
 import '../../shared/printer/receipt_printer_service.dart';
@@ -53,6 +54,27 @@ class _PosPageState extends State<PosPage> {
 
   void _onCategoriesChanged() {
     _loadProducts();
+  }
+
+  bool get _canManageCategories {
+    final role = widget.user['role'];
+    return role == UserRoles.owner || role == UserRoles.admin;
+  }
+
+  Future<void> _createCategory() async {
+    final name = await showCategoryNameDialog(context);
+    if (name == null) return;
+    try {
+      await ProductRepository.createCategory(
+        userId: widget.user['id'] as int,
+        name: name,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan kategori: $error')),
+      );
+    }
   }
 
   Future<void> _loadQueue() async {
@@ -983,6 +1005,15 @@ class _PosPageState extends State<PosPage> {
                             setState(() => _selectedCategoryId = category.id);
                             _loadProducts();
                           },
+                        ),
+                      ),
+                    if (_canManageCategories)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          avatar: const Icon(Icons.add, size: 18),
+                          label: const Text('Tambah kategori'),
+                          onPressed: _createCategory,
                         ),
                       ),
                   ],
