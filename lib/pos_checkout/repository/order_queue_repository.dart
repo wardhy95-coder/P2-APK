@@ -44,7 +44,18 @@ class OrderQueueRepository {
         orders.updated_at,
         COUNT(items.id) AS item_count,
         COALESCE(SUM(items.quantity), 0) AS quantity_count,
-        COALESCE(SUM(items.quantity * items.unit_price), 0) AS subtotal
+        COALESCE(
+          SUM(
+            ROUND(items.quantity * items.unit_price) + COALESCE((
+              SELECT SUM(
+                ROUND(items.quantity * add_ons.unit_price * add_ons.quantity)
+              )
+              FROM pos_order_item_add_ons AS add_ons
+              WHERE add_ons.order_item_id = items.id
+            ), 0)
+          ),
+          0
+        ) AS subtotal
       FROM pos_orders AS orders
       LEFT JOIN pos_order_items AS items ON items.order_id = orders.id
       WHERE orders.status = 'HELD'
@@ -80,7 +91,8 @@ class OrderQueueRepository {
 
     final itemRows = await database.rawQuery(
       '''
-      SELECT products.*, items.quantity, items.unit_price
+      SELECT products.*, items.id AS order_item_id,
+             items.quantity, items.unit_price
       FROM pos_order_items AS items
       JOIN products ON products.id = items.product_id
       WHERE items.order_id = ?
@@ -88,18 +100,36 @@ class OrderQueueRepository {
       ''',
       [orderId],
     );
+    final cartItems = <CartItem>[];
+    for (final row in itemRows) {
+      final addOnRows = await database.query(
+        'pos_order_item_add_ons',
+        where: 'order_item_id = ?',
+        whereArgs: [row['order_item_id']],
+        orderBy: 'addon_id',
+      );
+      cartItems.add(
+        CartItem(
+          product: Product.fromMap(row),
+          quantity: (row['quantity'] as num).toDouble(),
+          unitPrice: row['unit_price'] as int,
+          addOns: addOnRows
+              .map(
+                (addOn) => CartAddOn(
+                  addOnId: addOn['addon_id'] as int,
+                  name: addOn['addon_name'] as String,
+                  unitPrice: addOn['unit_price'] as int,
+                  quantity: addOn['quantity'] as int,
+                ),
+              )
+              .toList(growable: false),
+        ),
+      );
+    }
     return QueuedOrder(
       id: orderId,
       customerLabel: orderRows.first['customer_label'] as String,
-      items: itemRows
-          .map(
-            (row) => CartItem(
-              product: Product.fromMap(row),
-              quantity: (row['quantity'] as num).toDouble(),
-              unitPrice: row['unit_price'] as int,
-            ),
-          )
-          .toList(growable: false),
+      items: cartItems,
     );
   }
 
@@ -179,12 +209,21 @@ class OrderQueueRepository {
     List<CartItem> items,
   ) async {
     for (final item in items) {
-      await transaction.insert('pos_order_items', {
+      final orderItemId = await transaction.insert('pos_order_items', {
         'order_id': orderId,
         'product_id': item.product.id,
         'quantity': item.quantity,
         'unit_price': item.unitPrice,
       });
+      for (final addOn in item.addOns) {
+        await transaction.insert('pos_order_item_add_ons', {
+          'order_item_id': orderItemId,
+          'addon_id': addOn.addOnId,
+          'addon_name': addOn.name,
+          'unit_price': addOn.unitPrice,
+          'quantity': addOn.quantity,
+        });
+      }
     }
   }
 }

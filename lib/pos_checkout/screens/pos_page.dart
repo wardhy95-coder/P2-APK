@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../add_ons/repository/add_on_repository.dart';
 import '../../products_qr/repository/product_repository.dart';
+import '../../products_qr/screens/product_photo.dart';
 import '../../shared/constants/app_constants.dart';
 import '../../shared/printer/printer_settings_page.dart';
 import '../../shared/printer/receipt_printer_service.dart';
@@ -22,6 +24,7 @@ class PosPage extends StatefulWidget {
 class _PosPageState extends State<PosPage> {
   final List<CartItem> _cart = [];
   List<Product> _products = [];
+  List<ProductCategory> _categories = [];
   List<QueuedOrderSummary> _queuedOrders = [];
   int? _activeOrderId;
   String _activeOrderLabel = 'Pesanan baru';
@@ -32,12 +35,25 @@ class _PosPageState extends State<PosPage> {
   bool _cartPersistenceFailed = false;
   String? _pendingClientTxId;
   String _search = '';
+  int? _selectedCategoryId;
+  int _productsLoadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    ProductRepository.categoriesRevision.addListener(_onCategoriesChanged);
     _loadProducts();
     _loadQueue();
+  }
+
+  @override
+  void dispose() {
+    ProductRepository.categoriesRevision.removeListener(_onCategoriesChanged);
+    super.dispose();
+  }
+
+  void _onCategoriesChanged() {
+    _loadProducts();
   }
 
   Future<void> _loadQueue() async {
@@ -103,16 +119,30 @@ class _PosPageState extends State<PosPage> {
   }
 
   Future<void> _loadProducts() async {
+    final generation = ++_productsLoadGeneration;
     setState(() => _loading = true);
     try {
-      final products = await ProductRepository.list(query: _search);
+      final categories = await ProductRepository.listCategories();
+      if (!mounted || generation != _productsLoadGeneration) return;
+      var selectedCategoryId = _selectedCategoryId;
+      if (selectedCategoryId != null &&
+          !categories.any((category) => category.id == selectedCategoryId)) {
+        selectedCategoryId = null;
+      }
+      final products = await ProductRepository.list(
+        query: _search,
+        categoryId: selectedCategoryId,
+      );
       if (!mounted) return;
+      if (generation != _productsLoadGeneration) return;
       setState(() {
+        _categories = categories;
+        _selectedCategoryId = selectedCategoryId;
         _products = products;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _productsLoadGeneration) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('Gagal memuat produk: $error')));
@@ -137,8 +167,28 @@ class _PosPageState extends State<PosPage> {
           .showSnackBar(const SnackBar(content: Text('Stok produk habis')));
       return;
     }
+    List<CartAddOn> selectedAddOns = const [];
+    try {
+      final availableAddOns = await AddOnRepository.listAvailableForProduct(
+        product.id,
+      );
+      if (!mounted) return;
+      if (availableAddOns.isNotEmpty) {
+        final selection = await _chooseAddOns(availableAddOns);
+        if (selection == null || !mounted) return;
+        selectedAddOns = selection;
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat pilihan Add-On: $error')),
+      );
+      return;
+    }
     final existingIndex = _cart.indexWhere(
-      (item) => item.product.id == product.id,
+      (item) =>
+          item.product.id == product.id &&
+          _sameAddOns(item.addOns, selectedAddOns),
     );
     if (existingIndex >= 0) {
       final existing = _cart[existingIndex];
@@ -154,6 +204,7 @@ class _PosPageState extends State<PosPage> {
           product: existing.product,
           quantity: existing.quantity + 1,
           unitPrice: existing.unitPrice,
+          addOns: existing.addOns,
         );
       });
       await _persistActiveOrder();
@@ -166,10 +217,118 @@ class _PosPageState extends State<PosPage> {
           product: product,
           quantity: 1,
           unitPrice: product.sellingPrice,
+          addOns: selectedAddOns,
         ),
       );
     });
     await _persistActiveOrder();
+  }
+
+  Future<List<CartAddOn>?> _chooseAddOns(List<AddOn> options) {
+    final selected = <int, int>{};
+    return showDialog<List<CartAddOn>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Pilih Add-On'),
+          content: SizedBox(
+            width: 420,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 450),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final addOn in options) ...[
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: selected.containsKey(addOn.id),
+                      title: Text(addOn.name),
+                      subtitle: Text(formatRupiah(addOn.price)),
+                      onChanged: (checked) {
+                        setDialogState(() {
+                          if (checked == true) {
+                            selected[addOn.id] = 1;
+                          } else {
+                            selected.remove(addOn.id);
+                          }
+                        });
+                      },
+                    ),
+                    if (selected.containsKey(addOn.id))
+                      Padding(
+                        padding: const EdgeInsets.only(left: 16, bottom: 8),
+                        child: Row(
+                          children: [
+                            const Text('Jumlah per item'),
+                            const Spacer(),
+                            IconButton(
+                              tooltip: 'Kurangi jumlah Add-On',
+                              onPressed: selected[addOn.id]! <= 1
+                                  ? null
+                                  : () => setDialogState(
+                                      () => selected[addOn.id] =
+                                          selected[addOn.id]! - 1,
+                                    ),
+                              icon: const Icon(Icons.remove),
+                            ),
+                            Text('${selected[addOn.id]}'),
+                            IconButton(
+                              tooltip: 'Tambah jumlah Add-On',
+                              onPressed: () => setDialogState(
+                                () => selected[addOn.id] =
+                                    selected[addOn.id]! + 1,
+                              ),
+                              icon: const Icon(Icons.add),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, [
+                for (final addOn in options)
+                  if (selected.containsKey(addOn.id))
+                    CartAddOn(
+                      addOnId: addOn.id,
+                      name: addOn.name,
+                      unitPrice: addOn.price,
+                      quantity: selected[addOn.id]!,
+                    ),
+              ]),
+              child: const Text('Tambahkan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  bool _sameAddOns(List<CartAddOn> left, List<CartAddOn> right) {
+    if (left.length != right.length) return false;
+    final leftSorted = [...left]
+      ..sort((first, second) => first.addOnId.compareTo(second.addOnId));
+    final rightSorted = [...right]
+      ..sort((first, second) => first.addOnId.compareTo(second.addOnId));
+    for (var index = 0; index < leftSorted.length; index++) {
+      final first = leftSorted[index];
+      final second = rightSorted[index];
+      if (first.addOnId != second.addOnId ||
+          first.name != second.name ||
+          first.unitPrice != second.unitPrice ||
+          first.quantity != second.quantity) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> _removeItem(CartItem item) async {
@@ -202,6 +361,7 @@ class _PosPageState extends State<PosPage> {
         product: item.product,
         quantity: nextQuantity,
         unitPrice: item.unitPrice,
+        addOns: item.addOns,
       );
     });
     await _persistActiveOrder();
@@ -714,7 +874,10 @@ class _PosPageState extends State<PosPage> {
             'ID: ${result.clientTxId}\n'
             'Total: ${formatRupiah(result.total)}\n'
             'Kembalian: ${formatRupiah(result.changeAmount)}\n\n'
-            '${receiptItems.map((item) => '${item.product.name} x ${item.quantity}').join('\n')}',
+            '${receiptItems.map((item) {
+              final addOns = item.addOns.isEmpty ? '' : ' (${item.addOns.map((addOn) => addOn.name).join(', ')})';
+              return '${item.product.name}$addOns x ${item.quantity}';
+            }).join('\n')}',
           ),
           actions: [
             TextButton(
@@ -767,6 +930,53 @@ class _PosPageState extends State<PosPage> {
             },
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'By Category',
+                style: Theme.of(context).textTheme.labelLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: const Text('Semua'),
+                        selected: _selectedCategoryId == null,
+                        onSelected: (_) {
+                          if (_selectedCategoryId == null) return;
+                          setState(() => _selectedCategoryId = null);
+                          _loadProducts();
+                        },
+                      ),
+                    ),
+                    for (final category in _categories)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(category.name),
+                          selected: _selectedCategoryId == category.id,
+                          onSelected: (_) {
+                            if (_selectedCategoryId == category.id) return;
+                            setState(() => _selectedCategoryId = category.id);
+                            _loadProducts();
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
@@ -781,7 +991,7 @@ class _PosPageState extends State<PosPage> {
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 180,
-                    mainAxisExtent: 128,
+                    mainAxisExtent: 148,
                     crossAxisSpacing: 8,
                     mainAxisSpacing: 8,
                   ),
@@ -803,15 +1013,27 @@ class _PosPageState extends State<PosPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                product.name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  height: 1.2,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                              Row(
+                                children: [
+                                  ProductPhoto(
+                                    photoPath: product.photoPath,
+                                    width: 44,
+                                    height: 44,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      product.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        height: 1.2,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               const Spacer(),
                               Text(
@@ -923,6 +1145,14 @@ class _PosPageState extends State<PosPage> {
                                   '${_formatQuantity(item.quantity)} x ${formatRupiah(item.unitPrice)}',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
+                                for (final addOn in item.addOns)
+                                  Text(
+                                    '+ ${addOn.name} x ${addOn.quantity} • '
+                                    '${formatRupiah((addOn.lineTotal * item.quantity).round())}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
                                 Text(
                                   formatRupiah(item.lineTotal),
                                   style: Theme.of(context).textTheme.bodyMedium

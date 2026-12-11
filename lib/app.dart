@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'add_ons/screens/add_on_management_page.dart';
 import 'attendance/screens/attendance_page.dart';
 import 'auth_local/screens/login_page.dart';
 import 'auth_local/screens/setup_owner_page.dart';
@@ -352,6 +353,17 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
               ),
             ),
+            if (role == UserRoles.owner || role == UserRoles.admin)
+              _DashboardMenuCard(
+                icon: Icons.add_circle_outline,
+                title: 'Add-On',
+                subtitle: 'Kelola topping dan tambahan',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => AddOnManagementPage(user: widget.user),
+                  ),
+                ),
+              ),
             _DashboardMenuCard(
               icon: Icons.warehouse_outlined,
               title: 'Stok & Opname',

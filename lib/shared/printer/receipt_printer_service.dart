@@ -104,8 +104,15 @@ class ReceiptPrinterService {
         ...generator.text(item.product.name),
         ...generator.text(
           '${formatQuantity(item.quantity)} x ${formatRupiah(item.unitPrice)} = '
-          '${formatRupiah(item.lineTotal)}',
+          '${formatRupiah((item.unitPrice * item.quantity).round())}',
         ),
+        for (final addOn in item.addOns)
+          ...generator.text(
+            '  + ${addOn.name} ${formatQuantity(item.quantity)}x'
+            '${addOn.quantity} @ ${formatRupiah(addOn.unitPrice)} = '
+            '${formatRupiah((addOn.lineTotal * item.quantity).round())}',
+          ),
+        ...generator.text('  Subtotal: ${formatRupiah(item.lineTotal)}'),
       ],
       ...generator.text('--------------------------------'),
       ...generator.text('Subtotal: ${formatRupiah(subtotal)}'),

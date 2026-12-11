@@ -1,9 +1,12 @@
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/code_scanner_page.dart';
 import '../../shared/widgets/app_form_field.dart';
 import '../../shared/widgets/currency_format.dart';
 import '../repository/product_repository.dart';
+import 'product_photo.dart';
 
 class ProductFormPage extends StatefulWidget {
   const ProductFormPage({super.key, required this.userId, this.product});
@@ -17,6 +20,7 @@ class ProductFormPage extends StatefulWidget {
 
 class _ProductFormPageState extends State<ProductFormPage> {
   final _formKey = GlobalKey<FormState>();
+  final _imagePicker = ImagePicker();
   late final TextEditingController _skuController;
   late final TextEditingController _barcodeController;
   late final TextEditingController _nameController;
@@ -28,11 +32,16 @@ class _ProductFormPageState extends State<ProductFormPage> {
   late final TextEditingController _minimumStockController;
   bool _saving = false;
   String? _error;
+  List<ProductCategory> _categories = [];
+  int? _categoryId;
+  String? _selectedPhotoPath;
+  bool _removePhoto = false;
 
   @override
   void initState() {
     super.initState();
     final product = widget.product;
+    _categoryId = product?.categoryId;
     _skuController = TextEditingController(text: product?.sku ?? '');
     _barcodeController = TextEditingController(text: product?.barcode ?? '');
     _nameController = TextEditingController(text: product?.name ?? '');
@@ -52,6 +61,24 @@ class _ProductFormPageState extends State<ProductFormPage> {
     _minimumStockController = TextEditingController(
       text: formatQuantity(product?.minimumStock ?? 0),
     );
+    _loadCategories();
+  }
+
+  Future<void> _loadCategories() async {
+    try {
+      final categories = await ProductRepository.listCategories();
+      if (!mounted) return;
+      setState(() {
+        _categories = categories;
+        if (_categoryId != null &&
+            !categories.any((category) => category.id == _categoryId)) {
+          _categoryId = null;
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Gagal memuat kategori: $error');
+    }
   }
 
   @override
@@ -83,6 +110,51 @@ class _ProductFormPageState extends State<ProductFormPage> {
     if (value != null && mounted) {
       controller.text = value;
     }
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    try {
+      final image = await _imagePicker.pickImage(
+        source: source,
+        imageQuality: 85,
+        maxWidth: 1200,
+      );
+      if (image == null || !mounted) return;
+      setState(() {
+        _selectedPhotoPath = image.path;
+        _removePhoto = false;
+        _error = null;
+      });
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Gagal memilih foto: ${error.message ?? error}');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Gagal memilih foto: $error');
+    }
+  }
+
+  Future<void> _showPhotoSources() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pilih dari galeri'),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined),
+              title: const Text('Ambil dengan kamera'),
+              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source != null) await _pickPhoto(source);
   }
 
   String? _validateWholeNumber(String? value) {
@@ -121,6 +193,8 @@ class _ProductFormPageState extends State<ProductFormPage> {
           unit: _unitController.text,
           stockQuantity: _parseDouble(_stockController),
           minimumStock: _parseDouble(_minimumStockController),
+          categoryId: _categoryId,
+          photoSourcePath: _selectedPhotoPath,
         );
       } else {
         await ProductRepository.update(
@@ -134,6 +208,9 @@ class _ProductFormPageState extends State<ProductFormPage> {
           minimumSellingPrice: _parseInt(_minimumPriceController),
           unit: _unitController.text,
           minimumStock: _parseDouble(_minimumStockController),
+          categoryId: _categoryId,
+          photoSourcePath: _selectedPhotoPath,
+          removePhoto: _removePhoto,
         );
       }
       if (!mounted) return;
@@ -190,6 +267,43 @@ class _ProductFormPageState extends State<ProductFormPage> {
           key: _formKey,
           child: Column(
             children: [
+              Row(
+                children: [
+                  ProductPhoto(
+                    photoPath: _removePhoto
+                        ? null
+                        : _selectedPhotoPath ?? widget.product?.photoPath,
+                    width: 88,
+                    height: 88,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _saving ? null : _showPhotoSources,
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                          label: const Text('Pilih foto barang'),
+                        ),
+                        if (_selectedPhotoPath != null ||
+                            widget.product?.photoPath != null)
+                          TextButton.icon(
+                            onPressed: _saving
+                                ? null
+                                : () => setState(() {
+                                    _selectedPhotoPath = null;
+                                    _removePhoto = true;
+                                  }),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Hapus foto'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
               _field(
                 _skuController,
                 'SKU',
@@ -202,6 +316,23 @@ class _ProductFormPageState extends State<ProductFormPage> {
                 onScan: () => _scanInto(_barcodeController, 'Pindai Barcode'),
               ),
               _field(_nameController, 'Nama Produk', requiredField: true),
+              DropdownButtonFormField<int?>(
+                initialValue: _categoryId,
+                decoration: const InputDecoration(labelText: 'Kategori'),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Tanpa kategori'),
+                  ),
+                  for (final category in _categories)
+                    DropdownMenuItem<int?>(
+                      value: category.id,
+                      child: Text(category.name),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _categoryId = value),
+              ),
+              const SizedBox(height: 12),
               _field(
                 _basePriceController,
                 'Harga Modal',

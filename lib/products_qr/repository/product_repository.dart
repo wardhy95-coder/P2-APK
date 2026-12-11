@@ -1,5 +1,9 @@
+import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as path;
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../../shared/constants/app_constants.dart';
@@ -18,6 +22,9 @@ class Product {
     required this.unit,
     required this.stockQuantity,
     required this.minimumStock,
+    this.categoryId,
+    this.categoryName,
+    this.photoPath,
   });
 
   final int id;
@@ -31,6 +38,9 @@ class Product {
   final String unit;
   final double stockQuantity;
   final double minimumStock;
+  final int? categoryId;
+  final String? categoryName;
+  final String? photoPath;
 
   factory Product.fromMap(Map<String, Object?> map) {
     return Product(
@@ -45,11 +55,27 @@ class Product {
       unit: map['unit'] as String,
       stockQuantity: (map['stock_quantity'] as num).toDouble(),
       minimumStock: (map['minimum_stock'] as num).toDouble(),
+      categoryId: map['category_id'] as int?,
+      categoryName: map['category_name'] as String?,
+      photoPath: map['photo_path'] as String?,
     );
   }
 }
 
+class ProductCategory {
+  const ProductCategory({required this.id, required this.name});
+
+  final int id;
+  final String name;
+
+  factory ProductCategory.fromMap(Map<String, Object?> map) {
+    return ProductCategory(id: map['id'] as int, name: map['name'] as String);
+  }
+}
+
 class ProductRepository {
+  static final ValueNotifier<int> categoriesRevision = ValueNotifier<int>(0);
+
   static Future<Product?> findByCode(String code) async {
     final database = await AppDatabase.instance;
     final rows = await database.query(
@@ -64,23 +90,129 @@ class ProductRepository {
     return rows.isEmpty ? null : Product.fromMap(rows.first);
   }
 
-  static Future<List<Product>> list({String query = ''}) async {
+  static Future<List<ProductCategory>> listCategories() async {
+    final database = await AppDatabase.instance;
+    final rows = await database.query('product_categories', orderBy: 'name');
+    return rows.map(ProductCategory.fromMap).toList(growable: false);
+  }
+
+  static Future<List<Product>> list({
+    String query = '',
+    int? categoryId,
+  }) async {
     final database = await AppDatabase.instance;
     final normalized = query.trim();
-    final rows = normalized.isEmpty
-        ? await database.query('products', where: 'active = 1', orderBy: 'name')
-        : await database.query(
-            'products',
-            where: 'active = 1 AND (name LIKE ? OR sku LIKE ? OR barcode LIKE ? OR internal_qr_code LIKE ?)',
-            whereArgs: [
-              '%$normalized%',
-              '%$normalized%',
-              '%$normalized%',
-              '%$normalized%',
-            ],
-            orderBy: 'name',
-          );
+    final conditions = <String>['p.active = 1'];
+    final arguments = <Object?>[];
+    if (normalized.isNotEmpty) {
+      conditions.add(
+        '(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR '
+        'p.internal_qr_code LIKE ?)',
+      );
+      arguments.addAll(List<Object>.filled(4, '%$normalized%'));
+    }
+    if (categoryId != null) {
+      conditions.add('p.category_id = ?');
+      arguments.add(categoryId);
+    }
+    final rows = await database.rawQuery('''
+      SELECT p.*, c.name AS category_name
+      FROM products p
+      LEFT JOIN product_categories c ON c.id = p.category_id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY p.name
+    ''', arguments);
     return rows.map(Product.fromMap).toList(growable: false);
+  }
+
+  static Future<void> createCategory({
+    required int userId,
+    required String name,
+  }) async {
+    final normalized = _validateCategoryName(name);
+    final database = await AppDatabase.instance;
+    final now = DateTime.now().toIso8601String();
+    await database.transaction((transaction) async {
+      await _requireProductManager(transaction, userId);
+      final categoryId = await transaction.insert('product_categories', {
+        'name': normalized,
+        'created_at': now,
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.abort);
+      await _recordCategoryAudit(
+        transaction,
+        userId: userId,
+        action: 'CREATE',
+        categoryId: categoryId,
+        name: normalized,
+        createdAt: now,
+      );
+    });
+    categoriesRevision.value++;
+  }
+
+  static Future<void> renameCategory({
+    required int userId,
+    required int id,
+    required String name,
+  }) async {
+    final normalized = _validateCategoryName(name);
+    final database = await AppDatabase.instance;
+    final now = DateTime.now().toIso8601String();
+    await database.transaction((transaction) async {
+      await _requireProductManager(transaction, userId);
+      final updated = await transaction.update(
+        'product_categories',
+        {'name': normalized, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [id],
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      if (updated != 1) throw StateError('Kategori tidak ditemukan');
+      await _recordCategoryAudit(
+        transaction,
+        userId: userId,
+        action: 'RENAME',
+        categoryId: id,
+        name: normalized,
+        createdAt: now,
+      );
+    });
+    categoriesRevision.value++;
+  }
+
+  static Future<void> deleteCategory({
+    required int userId,
+    required int id,
+  }) async {
+    final database = await AppDatabase.instance;
+    final now = DateTime.now().toIso8601String();
+    await database.transaction((transaction) async {
+      await _requireProductManager(transaction, userId);
+      final categories = await transaction.query(
+        'product_categories',
+        columns: ['name'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (categories.isEmpty) throw StateError('Kategori tidak ditemukan');
+      final name = categories.first['name'] as String;
+      await transaction.delete(
+        'product_categories',
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await _recordCategoryAudit(
+        transaction,
+        userId: userId,
+        action: 'DELETE',
+        categoryId: id,
+        name: name,
+        createdAt: now,
+      );
+    });
+    categoriesRevision.value++;
   }
 
   static String createInternalQrCode() {
@@ -100,6 +232,8 @@ class ProductRepository {
     required String unit,
     required double stockQuantity,
     required double minimumStock,
+    int? categoryId,
+    String? photoSourcePath,
   }) async {
     _validatePrices(
       basePrice: basePrice,
@@ -114,38 +248,48 @@ class ProductRepository {
     }
     final database = await AppDatabase.instance;
     final now = DateTime.now().toIso8601String();
-    await database.transaction((transaction) async {
-      await _requireProductManager(transaction, userId);
-      await _assertBarcodeAvailable(transaction, barcode);
-      final productId = await transaction.insert('products', {
-        'sku': sku.trim(),
-        'barcode': barcode?.trim().isEmpty == true ? null : barcode?.trim(),
-        'internal_qr_code': createInternalQrCode(),
-        'name': name.trim(),
-        'base_price': basePrice,
-        'selling_price': sellingPrice,
-        'minimum_selling_price': minimumSellingPrice,
-        'unit': unit.trim(),
-        'stock_quantity': stockQuantity,
-        'minimum_stock': minimumStock,
-        'active': 1,
-        'created_at': now,
-        'updated_at': now,
-      }, conflictAlgorithm: ConflictAlgorithm.abort);
-      if (stockQuantity != 0) {
-        await transaction.insert('stock_movements', {
-          'product_id': productId,
-          'movement_type': 'STOCK_IN',
-          'quantity_delta': stockQuantity,
-          'balance_before': 0,
-          'balance_after': stockQuantity,
-          'reference_id': 'INITIAL-STOCK',
-          'note': 'Stok awal produk',
-          'user_id': userId,
+    final photoPath = photoSourcePath == null
+        ? null
+        : await _copyPhotoIntoAppDirectory(photoSourcePath);
+    try {
+      await database.transaction((transaction) async {
+        await _requireProductManager(transaction, userId);
+        await _assertBarcodeAvailable(transaction, barcode);
+        final productId = await transaction.insert('products', {
+          'sku': sku.trim(),
+          'barcode': barcode?.trim().isEmpty == true ? null : barcode?.trim(),
+          'internal_qr_code': createInternalQrCode(),
+          'name': name.trim(),
+          'base_price': basePrice,
+          'selling_price': sellingPrice,
+          'minimum_selling_price': minimumSellingPrice,
+          'unit': unit.trim(),
+          'stock_quantity': stockQuantity,
+          'minimum_stock': minimumStock,
+          'category_id': categoryId,
+          'photo_path': photoPath,
+          'active': 1,
           'created_at': now,
-        });
-      }
-    });
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.abort);
+        if (stockQuantity != 0) {
+          await transaction.insert('stock_movements', {
+            'product_id': productId,
+            'movement_type': 'STOCK_IN',
+            'quantity_delta': stockQuantity,
+            'balance_before': 0,
+            'balance_after': stockQuantity,
+            'reference_id': 'INITIAL-STOCK',
+            'note': 'Stok awal produk',
+            'user_id': userId,
+            'created_at': now,
+          });
+        }
+      });
+    } catch (_) {
+      await _removeCopiedPhoto(photoPath);
+      rethrow;
+    }
   }
 
   static Future<void> update({
@@ -159,6 +303,9 @@ class ProductRepository {
     required int minimumSellingPrice,
     required String unit,
     required double minimumStock,
+    int? categoryId,
+    String? photoSourcePath,
+    bool removePhoto = false,
   }) async {
     _validatePrices(
       basePrice: basePrice,
@@ -169,12 +316,18 @@ class ProductRepository {
       throw ArgumentError('Stok minimum harus berupa angka valid nonnegatif');
     }
     final database = await AppDatabase.instance;
-    await database.transaction((transaction) async {
-      await _requireProductManager(transaction, userId);
-      await _assertBarcodeAvailable(transaction, barcode, exceptProductId: id);
-      final updated = await transaction.update(
-        'products',
-        {
+    final photoPath = photoSourcePath == null
+        ? null
+        : await _copyPhotoIntoAppDirectory(photoSourcePath);
+    try {
+      await database.transaction((transaction) async {
+        await _requireProductManager(transaction, userId);
+        await _assertBarcodeAvailable(
+          transaction,
+          barcode,
+          exceptProductId: id,
+        );
+        final values = <String, Object?>{
           'sku': sku.trim(),
           'barcode': barcode?.trim().isEmpty == true ? null : barcode?.trim(),
           'name': name.trim(),
@@ -183,14 +336,25 @@ class ProductRepository {
           'minimum_selling_price': minimumSellingPrice,
           'unit': unit.trim(),
           'minimum_stock': minimumStock,
+          'category_id': categoryId,
           'updated_at': DateTime.now().toIso8601String(),
-        },
-        where: 'id = ?',
-        whereArgs: [id],
-        conflictAlgorithm: ConflictAlgorithm.abort,
-      );
-      if (updated != 1) throw StateError('Produk tidak ditemukan');
-    });
+        };
+        if (photoPath != null || removePhoto) {
+          values['photo_path'] = photoPath;
+        }
+        final updated = await transaction.update(
+          'products',
+          values,
+          where: 'id = ?',
+          whereArgs: [id],
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+        if (updated != 1) throw StateError('Produk tidak ditemukan');
+      });
+    } catch (_) {
+      await _removeCopiedPhoto(photoPath);
+      rethrow;
+    }
   }
 
   static Future<void> deactivate({required int id, required int userId}) async {
@@ -221,6 +385,63 @@ class ProductRepository {
         'melebihi harga jual',
       );
     }
+  }
+
+  static String _validateCategoryName(String name) {
+    final normalized = name.trim();
+    if (normalized.isEmpty || normalized.length > 80) {
+      throw ArgumentError('Nama kategori wajib diisi (maksimal 80 karakter)');
+    }
+    return normalized;
+  }
+
+  static Future<String> _copyPhotoIntoAppDirectory(String sourcePath) async {
+    final source = File(sourcePath);
+    if (!await source.exists()) {
+      throw StateError('File foto produk tidak ditemukan');
+    }
+    final directory = await getApplicationDocumentsDirectory();
+    final photoDirectory = Directory(
+      path.join(directory.path, 'product_photos'),
+    );
+    await photoDirectory.create(recursive: true);
+    final extension = path.extension(sourcePath).toLowerCase();
+    final safeExtension = RegExp(r'^\.[a-z0-9]{1,5}$').hasMatch(extension)
+        ? extension
+        : '.jpg';
+    final random = Random.secure().nextInt(1 << 32).toRadixString(16);
+    final destination = File(
+      path.join(
+        photoDirectory.path,
+        '${DateTime.now().microsecondsSinceEpoch}_$random$safeExtension',
+      ),
+    );
+    await source.copy(destination.path);
+    return destination.path;
+  }
+
+  static Future<void> _removeCopiedPhoto(String? photoPath) async {
+    if (photoPath == null) return;
+    final file = File(photoPath);
+    if (await file.exists()) await file.delete();
+  }
+
+  static Future<void> _recordCategoryAudit(
+    DatabaseExecutor transaction, {
+    required int userId,
+    required String action,
+    required int categoryId,
+    required String name,
+    required String createdAt,
+  }) async {
+    await transaction.insert('audit_log', {
+      'user_id': userId,
+      'action': 'PRODUCT_CATEGORY_$action',
+      'entity_type': 'PRODUCT_CATEGORY',
+      'entity_id': categoryId.toString(),
+      'detail': name,
+      'created_at': createdAt,
+    });
   }
 
   static Future<void> _requireProductManager(

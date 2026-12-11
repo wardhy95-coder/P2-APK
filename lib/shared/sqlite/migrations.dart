@@ -250,4 +250,93 @@ Future<void> migrateDatabase(Database database) async {
       await transaction.execute('PRAGMA user_version = 4');
     });
   }
+  if (version < 5) {
+    await database.transaction((transaction) async {
+      await transaction.execute('''
+        CREATE TABLE product_categories (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      ''');
+      await transaction.execute(
+        'ALTER TABLE products ADD COLUMN category_id INTEGER '
+        'REFERENCES product_categories(id) ON DELETE SET NULL',
+      );
+      await transaction.execute(
+        'CREATE INDEX idx_products_category_id ON products(category_id)',
+      );
+      await transaction.execute('PRAGMA user_version = 5');
+    });
+    version = 5;
+  }
+  if (version < 6) {
+    await database.transaction((transaction) async {
+      await transaction.execute('''
+        CREATE TABLE add_ons (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          product_id INTEGER,
+          name TEXT NOT NULL,
+          price INTEGER NOT NULL CHECK (price >= 0),
+          active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE
+        )
+      ''');
+      await transaction.execute(
+        'CREATE INDEX idx_add_ons_product_active '
+        'ON add_ons(product_id, active)',
+      );
+      await transaction.execute('''
+        CREATE TABLE transaction_item_add_ons (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          transaction_item_id INTEGER NOT NULL,
+          addon_id INTEGER NOT NULL,
+          addon_name TEXT NOT NULL,
+          unit_price INTEGER NOT NULL CHECK (unit_price >= 0),
+          quantity INTEGER NOT NULL CHECK (quantity > 0),
+          FOREIGN KEY(transaction_item_id)
+            REFERENCES transaction_items(id) ON DELETE CASCADE
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE pos_order_item_add_ons (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_item_id INTEGER NOT NULL,
+          addon_id INTEGER NOT NULL,
+          addon_name TEXT NOT NULL,
+          unit_price INTEGER NOT NULL CHECK (unit_price >= 0),
+          quantity INTEGER NOT NULL CHECK (quantity > 0),
+          FOREIGN KEY(order_item_id)
+            REFERENCES pos_order_items(id) ON DELETE CASCADE
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE pos_order_items_v6 (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL,
+          product_id INTEGER NOT NULL,
+          quantity REAL NOT NULL CHECK (quantity > 0),
+          unit_price INTEGER NOT NULL,
+          FOREIGN KEY(order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,
+          FOREIGN KEY(product_id) REFERENCES products(id)
+        )
+      ''');
+      await transaction.execute('''
+        INSERT INTO pos_order_items_v6 (id, order_id, product_id, quantity, unit_price)
+        SELECT id, order_id, product_id, quantity, unit_price
+        FROM pos_order_items
+      ''');
+      await transaction.execute('DROP TABLE pos_order_items');
+      await transaction.execute(
+        'ALTER TABLE pos_order_items_v6 RENAME TO pos_order_items',
+      );
+      await transaction.execute(
+        'CREATE INDEX idx_pos_order_items_order_id ON pos_order_items(order_id)',
+      );
+      await transaction.execute('PRAGMA user_version = 6');
+    });
+  }
 }

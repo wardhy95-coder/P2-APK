@@ -7,18 +7,41 @@ import '../../shared/sqlite/database.dart';
 import '../../shared/widgets/currency_format.dart';
 import '../../products_qr/repository/product_repository.dart';
 
+class CartAddOn {
+  const CartAddOn({
+    required this.addOnId,
+    required this.name,
+    required this.unitPrice,
+    required this.quantity,
+  });
+
+  final int addOnId;
+  final String name;
+  final int unitPrice;
+  final int quantity;
+
+  int get lineTotal => unitPrice * quantity;
+}
+
 class CartItem {
   CartItem({
     required this.product,
     required this.quantity,
     required this.unitPrice,
+    this.addOns = const [],
   });
 
   final Product product;
   final double quantity;
   final int unitPrice;
+  final List<CartAddOn> addOns;
 
-  int get lineTotal => (unitPrice * quantity).round();
+  int get addOnTotal => addOns.fold<int>(
+    0,
+    (total, addOn) => total + (addOn.lineTotal * quantity).round(),
+  );
+
+  int get lineTotal => (unitPrice * quantity).round() + addOnTotal;
 }
 
 class CheckoutResult {
@@ -69,13 +92,27 @@ class CheckoutRepository {
       throw ArgumentError.value(paymentMethod, 'paymentMethod');
     }
     if (items.any(
-      (item) =>
-          !item.quantity.isFinite ||
-          item.quantity <= 0 ||
-          item.unitPrice < item.product.minimumSellingPrice ||
-          !(item.unitPrice * item.quantity).isFinite ||
-          !(item.product.minimumSellingPrice * item.quantity).isFinite,
-    )) {
+          (item) =>
+              !item.quantity.isFinite ||
+              item.quantity <= 0 ||
+              item.unitPrice < item.product.minimumSellingPrice ||
+              !(item.unitPrice * item.quantity).isFinite ||
+              !(item.product.minimumSellingPrice * item.quantity).isFinite,
+        ) ||
+        items.any(
+          (item) =>
+              item.addOns.any(
+                (addOn) =>
+                    addOn.addOnId <= 0 ||
+                    addOn.name.trim().isEmpty ||
+                    addOn.unitPrice < 0 ||
+                    addOn.quantity <= 0 ||
+                    !(addOn.unitPrice * addOn.quantity * item.quantity)
+                        .isFinite,
+              ) ||
+              item.addOns.map((addOn) => addOn.addOnId).toSet().length !=
+                  item.addOns.length,
+        )) {
       throw ArgumentError('Jumlah dan harga barang harus valid');
     }
     final computedSubtotal = items.fold<int>(
@@ -142,27 +179,9 @@ class CheckoutRepository {
           'transaction_items',
           where: 'transaction_id = ?',
           whereArgs: [existing['id']],
-          orderBy: 'product_id, unit_price, quantity',
+          orderBy: 'id',
         );
-        final requestedItems = [...items]
-          ..sort((left, right) {
-            final productOrder = left.product.id.compareTo(right.product.id);
-            if (productOrder != 0) return productOrder;
-            final priceOrder = left.unitPrice.compareTo(right.unitPrice);
-            return priceOrder != 0
-                ? priceOrder
-                : left.quantity.compareTo(right.quantity);
-          });
-        final sameItems =
-            existingItems.length == requestedItems.length &&
-            List.generate(existingItems.length, (index) {
-              final saved = existingItems[index];
-              final requested = requestedItems[index];
-              return saved['product_id'] == requested.product.id &&
-                  saved['unit_price'] == requested.unitPrice &&
-                  (saved['quantity'] as num).toDouble() == requested.quantity &&
-                  saved['line_total'] == requested.lineTotal;
-            }).every((matches) => matches);
+        final sameItems = await _sameItems(transaction, existingItems, items);
         final sameTransaction =
             existing['user_id'] == userId &&
             existing['subtotal'] == subtotal &&
@@ -257,13 +276,22 @@ class CheckoutRepository {
       }, conflictAlgorithm: ConflictAlgorithm.abort);
 
       for (final item in items) {
-        await transaction.insert('transaction_items', {
+        final itemId = await transaction.insert('transaction_items', {
           'transaction_id': id,
           'product_id': item.product.id,
           'quantity': item.quantity,
           'unit_price': item.unitPrice,
           'line_total': item.lineTotal,
         });
+        for (final addOn in item.addOns) {
+          await transaction.insert('transaction_item_add_ons', {
+            'transaction_item_id': itemId,
+            'addon_id': addOn.addOnId,
+            'addon_name': addOn.name,
+            'unit_price': addOn.unitPrice,
+            'quantity': addOn.quantity,
+          });
+        }
 
         final rows = await transaction.query(
           'products',
@@ -309,5 +337,43 @@ class CheckoutRepository {
         changeAmount: changeAmount,
       );
     });
+  }
+
+  static Future<bool> _sameItems(
+    DatabaseExecutor database,
+    List<Map<String, Object?>> savedItems,
+    List<CartItem> requestedItems,
+  ) async {
+    if (savedItems.length != requestedItems.length) return false;
+    for (var index = 0; index < savedItems.length; index++) {
+      final saved = savedItems[index];
+      final requested = requestedItems[index];
+      if (saved['product_id'] != requested.product.id ||
+          saved['unit_price'] != requested.unitPrice ||
+          (saved['quantity'] as num).toDouble() != requested.quantity ||
+          saved['line_total'] != requested.lineTotal) {
+        return false;
+      }
+      final savedAddOns = await database.query(
+        'transaction_item_add_ons',
+        where: 'transaction_item_id = ?',
+        whereArgs: [saved['id']],
+        orderBy: 'addon_id',
+      );
+      final requestedAddOns = [...requested.addOns]
+        ..sort((left, right) => left.addOnId.compareTo(right.addOnId));
+      if (savedAddOns.length != requestedAddOns.length) return false;
+      for (var addOnIndex = 0; addOnIndex < savedAddOns.length; addOnIndex++) {
+        final savedAddOn = savedAddOns[addOnIndex];
+        final requestedAddOn = requestedAddOns[addOnIndex];
+        if (savedAddOn['addon_id'] != requestedAddOn.addOnId ||
+            savedAddOn['addon_name'] != requestedAddOn.name ||
+            savedAddOn['unit_price'] != requestedAddOn.unitPrice ||
+            savedAddOn['quantity'] != requestedAddOn.quantity) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 }

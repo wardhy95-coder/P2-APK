@@ -25,8 +25,10 @@ Navigasi dashboard menggunakan bottom navigation pada layar ponsel dan Navigatio
 Input nominal otomatis memakai pemisah ribuan Indonesia (mis. `100000` menjadi `100.000`), tampilan uang menggunakan format `Rp 100.000,-`, dan kuantitas memakai pemisah desimal koma (mis. `1000,5` menjadi `1.000,5 pcs`).
 Kesiapan Ekspansi Masa Depan: Lapisan akses data dipisahkan melalui pola UI ↔ Service ↔ Repository ↔ SQLite sehingga apabila kelak dibutuhkan sinkronisasi ke backend Go + PostgreSQL, modul sync dapat ditambahkan tanpa merombak alur kasir maupun stok.
 4. Modul & Fitur Inti di Dalam APK
-A. Master Produk, Foto & QR Code Internal
+A. Master Produk, Kategori, Foto & QR Code Internal
 Identitas Multi-Kanal: Menyimpan sku, barcode (bawaan pabrik), internal_qr_code (buatan sistem), serta foto barang yang tersimpan di direktori internal aplikasi untuk identifikasi visual barang curah/tanpa kemasan.
+Kategori Produk: Owner dan Admin dapat menambah, mengubah nama, dan menghapus kategori. Produk lama dan produk tanpa kategori tetap didukung; penghapusan kategori melepaskan produk terkait menjadi tanpa kategori. Daftar kategori kasir dimuat dinamis dan menyediakan filter "Semua".
+Foto Produk: Foto dapat diambil dari kamera atau dipilih dari galeri, disalin ke direktori dokumen aplikasi, dan ditampilkan sebagai thumbnail pada master produk serta kasir. Foto yang hilang atau gagal dibaca menggunakan placeholder. Pemilih galeri Android memakai photo picker sistem; izin kamera yang telah ada dipakai untuk pengambilan foto.
 Generator QR Internal & Cetak Manual:
 Otomatis menghasilkan kode unik permanen (misalnya PRD-000124) untuk barang tanpa barcode pabrik.
 Mendukung cetak langsung ke printer label/thermal maupun cetak manual dengan mengekspor lembar grid label QR (format PDF siap cetak A4/F4 atau gambar satuan ke galeri) berisi gambar QR, nama produk singkat, dan SKU (tanpa mencetak harga jual di label agar tetap fleksibel terhadap perubahan harga atau harga tawar).
@@ -37,11 +39,14 @@ Keranjang dapat disimpan sebagai pesanan pelanggan (nama atau nomor meja), masuk
 Integritas Stok dengan stock_movements:
 Setiap perubahan stok dicatat sebagai baris mutasi (SALE, STOCK_IN, STOCK_OUT, ADJUSTMENT, RETURN) dengan jumlah selisih (+ atau -), saldo sebelum/sesudah, waktu, dan ID pengguna.
 Seluruh penyimpanan header transaksi, detail item, mutasi stok, dan pembaruan saldo produk dijalankan dalam transaksi SQLite atomik (BEGIN TRANSACTION ... COMMIT / ROLLBACK) dengan client_tx_id unik agar tidak terjadi selisih saldo maupun duplikasi transaksi.
-C. Stok Opname & Kebijakan Owner
+C. Add-On Produk & Transaksi
+Owner/Admin dapat mengelola nama, harga, status aktif, dan cakupan Add-On global atau khusus produk; kasir hanya memilih Add-On aktif saat menambahkan produk ke keranjang. Jumlah Add-On ditetapkan per unit produk, dan subtotal serta batas diskon menghitung nilai tambahannya.
+Migrasi SQLite versi 6 menyimpan snapshot nama, harga, dan jumlah Add-On pada item transaksi maupun pesanan antrian. Perubahan master berikutnya tidak mengubah transaksi yang sudah tersimpan; pesanan antrian juga mempertahankan pilihan awal. Perubahan master dicatat di audit_log dalam transaksi yang sama.
+D. Stok Opname & Kebijakan Owner
 Mode Opname: Mendukung Cycle Count (bertahap per rak/kategori/item prioritas tanpa menutup toko) dan Full Opname (seluruh stok).
 Alur Kerja: Pembukaan sesi opname (mengunci snapshot system_qty), input hitungan fisik (counted_qty via scan QR/barcode atau input manual), perhitungan otomatis variance = counted_qty - system_qty, serta finalisasi menjadi mutasi ADJUSTMENT.
 Kendali Owner: Owner menetapkan batas toleransi selisih (tolerance_threshold). Selisih di dalam toleransi dapat diselesaikan sesuai aturan toko, sedangkan selisih di luar toleransi wajib dikonfirmasi/disetujui oleh Owner pada perangkat sebelum mengubah saldo stok.
-D. Absensi Pegawai, Sistem Shift & Serah-Terima Setoran
+E. Absensi Pegawai, Sistem Shift & Serah-Terima Setoran
 Absensi Lokal (CHECK_IN / CHECK_OUT): Pegawai melakukan absensi di perangkat toko menggunakan PIN/kode pegawai atau scan QR kartu ID (opsional selfie ringan). Waktu tercatat secara lokal beserta status keterlambatan sesuai jadwal yang diatur Owner.
 Konfigurasi Shift oleh Owner: Owner dapat memilih mode SHIFT_BASED (buka/tutup shift per sesi kerja dengan modal awal opening_cash) atau DAILY_ONLY (rekap harian tanpa buka/tutup laci per sesi), serta mewajibkan kaitan absensi dengan buka/tutup shift.
 Rekap Tunai/Non-Tunai & Serah-Terima ke Admin Toko:

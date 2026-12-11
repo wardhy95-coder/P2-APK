@@ -34,6 +34,12 @@ Gunakan status berikut dan perbarui setelah perubahan tahap:
 
 ### 2026-12-11
 
+- Menambahkan migrasi SQLite versi 6 untuk master Add-On global/khusus produk, snapshot Add-On pada item transaksi dan antrian, serta mengizinkan beberapa konfigurasi item produk yang sama dalam satu pesanan.
+- Menambahkan kelola Add-On Owner/Admin dengan audit_log, pilihan Add-On dan jumlah per item di kasir, hitung subtotal/diskon, rincian di struk dan detail laporan. Snapshot transaksi/antrian tidak mengikuti perubahan master.
+- Verifikasi Add-On: `flutter analyze` tanpa isu, `flutter test` seluruh tes lulus, simulasi migrasi SQLite v6 menjaga data antrian dan foreign key, serta `flutter build apk --release` berhasil.
+- Menambahkan migrasi SQLite versi 5: tabel kategori produk dengan nama unik tanpa membedakan kapitalisasi dan relasi `products.category_id` opsional `ON DELETE SET NULL`; produk lama tetap tanpa kategori. Perubahan kategori dicatat atomik di `audit_log`.
+- Menambahkan kelola kategori Owner/Admin, pilihan kategori pada form produk, filter kategori dinamis "By Category" di POS, serta foto kamera/galeri yang disimpan di direktori dokumen aplikasi. Thumbnail memakai placeholder saat file hilang atau rusak.
+- Dependensi `image_picker` dan `path_provider` serta izin kamera sudah tersedia; galeri menggunakan Android Photo Picker sehingga tidak menambah izin penyimpanan media.
 - Flutter dipilih sebagai framework awal.
 - SDK Flutter stable 3.50.3 dipasang di lingkungan pengembangan.
 - Menentukan tahapan implementasi menjadi 8 tahap.

@@ -49,4 +49,38 @@ class ReportRepository {
         .map((row) => Map<String, Object?>.from(row))
         .toList(growable: false);
   }
+
+  static Future<List<Map<String, Object?>>> transactionDetails(
+    int transactionId,
+  ) async {
+    final database = await AppDatabase.instance;
+    final items = await database.rawQuery(
+      '''
+      SELECT transaction_items.id, transaction_items.quantity,
+             transaction_items.unit_price, transaction_items.line_total,
+             products.name AS product_name
+      FROM transaction_items
+      JOIN products ON products.id = transaction_items.product_id
+      WHERE transaction_items.transaction_id = ?
+      ORDER BY transaction_items.id
+      ''',
+      [transactionId],
+    );
+    final details = <Map<String, Object?>>[];
+    for (final item in items) {
+      final addOns = await database.query(
+        'transaction_item_add_ons',
+        where: 'transaction_item_id = ?',
+        whereArgs: [item['id']],
+        orderBy: 'addon_id',
+      );
+      details.add({
+        ...item,
+        'add_ons': addOns
+            .map((addOn) => Map<String, Object?>.from(addOn))
+            .toList(growable: false),
+      });
+    }
+    return details;
+  }
 }

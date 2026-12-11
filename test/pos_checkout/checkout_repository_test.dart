@@ -86,4 +86,65 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test('add-on quantities are included in each cart item subtotal', () {
+    final item = CartItem(
+      product: product,
+      quantity: 2,
+      unitPrice: 100,
+      addOns: const [
+        CartAddOn(
+          addOnId: 3,
+          name: 'Ekstra topping',
+          unitPrice: 25,
+          quantity: 3,
+        ),
+      ],
+    );
+
+    expect(item.addOnTotal, 150);
+    expect(item.lineTotal, 350);
+    expect(CheckoutRepository.maximumAllowedDiscount([item]), 190);
+    expect(
+      () => CheckoutRepository.validateCheckoutInput(
+        items: [item],
+        clientTxId: 'TX-ADD-ON',
+        subtotal: 350,
+        discount: 10,
+        total: 340,
+        amountPaid: 340,
+        paymentMethod: PaymentMethods.cash,
+      ),
+      returnsNormally,
+    );
+  });
+
+  test('checkout rejects invalid add-on quantities', () {
+    final item = CartItem(
+      product: product,
+      quantity: 1,
+      unitPrice: 100,
+      addOns: const [
+        CartAddOn(
+          addOnId: 3,
+          name: 'Ekstra topping',
+          unitPrice: 25,
+          quantity: 0,
+        ),
+      ],
+    );
+
+    expect(
+      () => CheckoutRepository.validateCheckoutInput(
+        items: [item],
+        clientTxId: 'TX-INVALID-ADD-ON',
+        subtotal: 100,
+        discount: 0,
+        total: 100,
+        amountPaid: 100,
+        paymentMethod: PaymentMethods.cash,
+      ),
+      throwsArgumentError,
+    );
+  });
 }

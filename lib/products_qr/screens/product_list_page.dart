@@ -5,6 +5,8 @@ import '../../shared/constants/app_constants.dart';
 import '../../shared/widgets/currency_format.dart';
 import '../repository/product_repository.dart';
 import 'product_form_page.dart';
+import 'product_categories_page.dart';
+import 'product_photo.dart';
 
 class ProductListPage extends StatefulWidget {
   const ProductListPage({super.key, required this.user});
@@ -50,7 +52,24 @@ class _ProductListPageState extends State<ProductListPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Master Produk')),
+      appBar: AppBar(
+        title: const Text('Master Produk'),
+        actions: [
+          if (_canManage)
+            IconButton(
+              tooltip: 'Kelola kategori',
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ProductCategoriesPage(user: widget.user),
+                  ),
+                );
+                await _load();
+              },
+              icon: const Icon(Icons.category_outlined),
+            ),
+        ],
+      ),
       floatingActionButton: _canManage
           ? FloatingActionButton(
               onPressed: () async {
@@ -98,17 +117,31 @@ class _ProductListPageState extends State<ProductListPage> {
                       final product = _products[index];
                       return Card(
                         child: ListTile(
-                          leading: SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: QrImageView(
-                              data: product.internalQrCode,
-                              padding: EdgeInsets.zero,
-                            ),
+                          leading: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (product.photoPath != null) ...[
+                                ProductPhoto(
+                                  photoPath: product.photoPath,
+                                  width: 44,
+                                  height: 44,
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: QrImageView(
+                                  data: product.internalQrCode,
+                                  padding: EdgeInsets.zero,
+                                ),
+                              ),
+                            ],
                           ),
                           title: Text(product.name),
                           subtitle: Text(
                             '${product.sku} • ${formatQuantity(product.stockQuantity)} ${product.unit}\n'
+                            '${product.categoryName ?? 'Tanpa kategori'} • '
                             'Jual: ${formatRupiah(product.sellingPrice)}',
                           ),
                           isThreeLine: true,

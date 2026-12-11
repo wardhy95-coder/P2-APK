@@ -142,6 +142,67 @@ class _ReportPageState extends State<ReportPage>
     }
   }
 
+  Future<void> _showTransactionDetails(Map<String, Object?> transaction) async {
+    try {
+      final items = await ReportRepository.transactionDetails(
+        transaction['id'] as int,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Rincian transaksi'),
+          content: SizedBox(
+            width: 440,
+            child: items.isEmpty
+                ? const Text('Tidak ada rincian item.')
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final item in items) ...[
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(item['product_name'] as String),
+                          subtitle: Text(
+                            '${formatQuantity((item['quantity'] as num).toDouble())} x '
+                            '${formatRupiah((item['unit_price'] as num).round())}',
+                          ),
+                          trailing: Text(
+                            formatRupiah((item['line_total'] as num).round()),
+                          ),
+                        ),
+                        for (final addOn
+                            in item['add_ons'] as List<Map<String, Object?>>)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 16),
+                            child: Text(
+                              '+ ${addOn['addon_name']} • '
+                              '${formatQuantity((item['quantity'] as num).toDouble())} x '
+                              '${addOn['quantity']} @ '
+                              '${formatRupiah((addOn['unit_price'] as num).round())} = '
+                              '${formatRupiah(((item['quantity'] as num) * (addOn['quantity'] as num) * (addOn['unit_price'] as num)).round())}',
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat rincian transaksi: $error')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final canBackup = _canBackup;
@@ -212,6 +273,7 @@ class _ReportPageState extends State<ReportPage>
                         trailing: Text(
                           formatRupiah((transaction['total'] as num).round()),
                         ),
+                        onTap: () => _showTransactionDetails(transaction),
                       ),
                     ),
                   ],
