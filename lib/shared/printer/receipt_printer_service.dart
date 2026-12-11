@@ -4,6 +4,7 @@ import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 
 import '../../pos_checkout/repository/checkout_repository.dart';
 import '../store/store_profile_repository.dart';
+import '../widgets/currency_format.dart';
 
 class ReceiptPrinterService {
   static PaperSize paperSize = PaperSize.mm58;
@@ -102,19 +103,20 @@ class ReceiptPrinterService {
       for (final item in items) ...[
         ...generator.text(item.product.name),
         ...generator.text(
-          '${item.quantity} x Rp ${item.unitPrice} = Rp ${item.lineTotal}',
+          '${formatQuantity(item.quantity)} x ${formatRupiah(item.unitPrice)} = '
+          '${formatRupiah(item.lineTotal)}',
         ),
       ],
       ...generator.text('--------------------------------'),
-      ...generator.text('Subtotal: Rp $subtotal'),
-      ...generator.text('Diskon: Rp $discount'),
+      ...generator.text('Subtotal: ${formatRupiah(subtotal)}'),
+      ...generator.text('Diskon: ${formatRupiah(discount)}'),
       ...generator.text(
-        'TOTAL: Rp $total',
+        'TOTAL: ${formatRupiah(total)}',
         styles: const PosStyles(bold: true),
       ),
       ...generator.text('Pembayaran: $paymentMethod'),
-      ...generator.text('Dibayar: Rp $amountPaid'),
-      ...generator.text('Kembalian: Rp ${result.changeAmount}'),
+      ...generator.text('Dibayar: ${formatRupiah(amountPaid)}'),
+      ...generator.text('Kembalian: ${formatRupiah(result.changeAmount)}'),
       ...generator.feed(2),
       ...generator.text(
         'Terima kasih',

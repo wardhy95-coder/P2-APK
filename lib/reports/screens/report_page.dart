@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../../backup_restore/repository/backup_repository.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../../shared/constants/app_constants.dart';
 import '../repository/report_repository.dart';
 
@@ -167,7 +168,9 @@ class _ReportPageState extends State<ReportPage>
                       child: ListTile(
                         title: const Text('Total Penjualan'),
                         subtitle: Text(
-                          'Rp ${_sales['sales_total']}',
+                          formatRupiah(
+                            (_sales['sales_total'] as num?)?.round() ?? 0,
+                          ),
                           style: const TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
@@ -183,7 +186,7 @@ class _ReportPageState extends State<ReportPage>
                         title: const Text('Stok'),
                         subtitle: Text(
                           '${_stock['product_count']} produk • '
-                          '${_stock['stock_total']} unit',
+                          '${formatQuantity((_stock['stock_total'] as num).toDouble())} unit',
                         ),
                         trailing: Text(
                           '${_stock['low_stock_count']} stok minimum',
@@ -206,7 +209,9 @@ class _ReportPageState extends State<ReportPage>
                           '${transaction['payment_method']} • '
                           '${transaction['created_at']}',
                         ),
-                        trailing: Text('Rp ${transaction['total']}'),
+                        trailing: Text(
+                          formatRupiah((transaction['total'] as num).round()),
+                        ),
                       ),
                     ),
                   ],

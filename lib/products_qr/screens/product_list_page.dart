@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../shared/constants/app_constants.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../repository/product_repository.dart';
 import 'product_form_page.dart';
 
@@ -107,8 +108,8 @@ class _ProductListPageState extends State<ProductListPage> {
                           ),
                           title: Text(product.name),
                           subtitle: Text(
-                            '${product.sku} • ${product.stockQuantity} ${product.unit}\n'
-                            'Jual: Rp ${product.sellingPrice}',
+                            '${product.sku} • ${formatQuantity(product.stockQuantity)} ${product.unit}\n'
+                            'Jual: ${formatRupiah(product.sellingPrice)}',
                           ),
                           isThreeLine: true,
                           trailing: _canManage

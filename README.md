@@ -22,6 +22,7 @@ Printer thermal Bluetooth / USB untuk struk penjualan dan label QR, serta ekspor
 Implementasi APK saat ini menyediakan pemindaian kamera barcode/QR pada form SKU dan barcode produk serta kasir, dan cetak struk ESC/POS melalui printer Bluetooth klasik yang sudah dipasangkan di Android. Buka menu Printer Resi untuk memilih lebar kertas (58/80 mm), menghubungkan printer, dan mencetak uji; transaksi selesai menyediakan aksi cetak struk. Printer USB dan ekspor label QR/PDF belum tersedia.
 Owner dan Admin dapat mengatur nama, alamat, dan logo toko melalui menu Identitas Toko. Logo disimpan sebagai BLOB di database SQLite lokal dan identitas tersebut dicetak sebagai header struk ESC/POS. Form input utama menggunakan tema dan widget field bersama untuk menjaga tampilan serta validasi yang konsisten.
 Navigasi dashboard menggunakan bottom navigation pada layar ponsel dan NavigationRail pada layar lebar/landscape; akses workforce hanya untuk Owner dan pengaturan identitas toko untuk Owner/Admin.
+Input nominal otomatis memakai pemisah ribuan Indonesia (mis. `100000` menjadi `100.000`), tampilan uang menggunakan format `Rp 100.000,-`, dan kuantitas memakai pemisah desimal koma (mis. `1000,5` menjadi `1.000,5 pcs`).
 Kesiapan Ekspansi Masa Depan: Lapisan akses data dipisahkan melalui pola UI ↔ Service ↔ Repository ↔ SQLite sehingga apabila kelak dibutuhkan sinkronisasi ke backend Go + PostgreSQL, modul sync dapat ditambahkan tanpa merombak alur kasir maupun stok.
 4. Modul & Fitur Inti di Dalam APK
 A. Master Produk, Foto & QR Code Internal

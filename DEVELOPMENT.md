@@ -52,6 +52,7 @@ Gunakan status berikut dan perbarui setelah perubahan tahap:
 - Menambahkan pengaturan nama, alamat, dan logo toko lokal; logo disimpan sebagai BLOB di SQLite agar ikut dalam backup, serta nama/alamat/logo dicetak pada header struk. Skema SQLite dimigrasikan ke versi 2.
 - Menambahkan antrian pesanan pelanggan yang tersimpan di SQLite, dapat dibuka kembali untuk menambah item, dan dihapus secara atomik saat pembayaran berhasil. Skema SQLite dimigrasikan ke versi 3.
 - Mengadaptasi navigasi dashboard: bottom navigation untuk layar sempit, NavigationRail untuk layar lebar/landscape, dengan tab dan akses menu berdasarkan RBAC.
+- Menambahkan format input dan tampilan nominal Rupiah otomatis (mis. `100.000` / `Rp 100.000,-`) serta format kuantitas Indonesia (mis. `1.000,5 pcs`) pada form harga, kasir, stok, opname, absensi/shift, laporan, dan struk.
 - Memperbaiki transaksi kasir agar menolak submit paralel, memakai ulang `client_tx_id` pada retry, memeriksa total/harga minimum/stok di repository, serta mengikat penjualan ke shift aktif.
 - Membatasi mutasi produk/stok ke Owner/Admin; opname wajib menghitung semua barang, menolak jumlah negatif, dan menyediakan daftar sesi tertunda serta persetujuan selisih oleh Owner.
 - Menambahkan penerimaan setoran Owner/Admin dan menghitung kas dari transaksi yang terikat ke shift.

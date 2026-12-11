@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../shared/widgets/code_scanner_page.dart';
 import '../../shared/widgets/app_form_field.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../repository/product_repository.dart';
 
 class ProductFormPage extends StatefulWidget {
@@ -36,20 +37,20 @@ class _ProductFormPageState extends State<ProductFormPage> {
     _barcodeController = TextEditingController(text: product?.barcode ?? '');
     _nameController = TextEditingController(text: product?.name ?? '');
     _basePriceController = TextEditingController(
-      text: product?.basePrice.toString() ?? '0',
+      text: formatCurrencyInput(product?.basePrice ?? 0),
     );
     _sellingPriceController = TextEditingController(
-      text: product?.sellingPrice.toString() ?? '0',
+      text: formatCurrencyInput(product?.sellingPrice ?? 0),
     );
     _minimumPriceController = TextEditingController(
-      text: product?.minimumSellingPrice.toString() ?? '0',
+      text: formatCurrencyInput(product?.minimumSellingPrice ?? 0),
     );
     _unitController = TextEditingController(text: product?.unit ?? 'pcs');
     _stockController = TextEditingController(
-      text: product?.stockQuantity.toString() ?? '0',
+      text: formatQuantity(product?.stockQuantity ?? 0),
     );
     _minimumStockController = TextEditingController(
-      text: product?.minimumStock.toString() ?? '0',
+      text: formatQuantity(product?.minimumStock ?? 0),
     );
   }
 
@@ -68,11 +69,11 @@ class _ProductFormPageState extends State<ProductFormPage> {
   }
 
   int _parseInt(TextEditingController controller) {
-    return int.tryParse(controller.text.trim()) ?? 0;
+    return parseCurrencyInput(controller.text) ?? 0;
   }
 
   double _parseDouble(TextEditingController controller) {
-    return double.tryParse(controller.text.trim()) ?? 0;
+    return parseQuantityInput(controller.text) ?? 0;
   }
 
   Future<void> _scanInto(TextEditingController controller, String title) async {
@@ -85,15 +86,15 @@ class _ProductFormPageState extends State<ProductFormPage> {
   }
 
   String? _validateWholeNumber(String? value) {
-    final number = int.tryParse(value?.trim() ?? '');
+    final number = parseCurrencyInput(value);
     if (number == null) return 'Masukkan angka bulat yang valid';
     if (number < 0) return 'Nilai tidak boleh kurang dari 0';
     return null;
   }
 
   String? _validateDecimal(String? value) {
-    final number = double.tryParse(value?.trim() ?? '');
-    if (number == null || !number.isFinite) {
+    final number = parseQuantityInput(value);
+    if (number == null) {
       return 'Masukkan angka yang valid';
     }
     if (number < 0) return 'Nilai tidak boleh kurang dari 0';
@@ -152,6 +153,8 @@ class _ProductFormPageState extends State<ProductFormPage> {
     TextInputType keyboardType = TextInputType.text,
     VoidCallback? onScan,
     bool requiredField = false,
+    bool quantityAmount = false,
+    bool currencyAmount = false,
     String? Function(String?)? validator,
   }) {
     return Padding(
@@ -160,6 +163,8 @@ class _ProductFormPageState extends State<ProductFormPage> {
         controller: controller,
         label: label,
         keyboardType: keyboardType,
+        currencyAmount: currencyAmount,
+        quantityAmount: quantityAmount,
         requiredField: requiredField,
         validator: validator,
         suffixIcon: onScan == null
@@ -202,18 +207,21 @@ class _ProductFormPageState extends State<ProductFormPage> {
                 'Harga Modal',
                 keyboardType: TextInputType.number,
                 validator: _validateWholeNumber,
+                currencyAmount: true,
               ),
               _field(
                 _sellingPriceController,
                 'Harga Jual',
                 keyboardType: TextInputType.number,
                 validator: _validateWholeNumber,
+                currencyAmount: true,
               ),
               _field(
                 _minimumPriceController,
                 'Harga Minimum',
                 keyboardType: TextInputType.number,
                 validator: _validateWholeNumber,
+                currencyAmount: true,
               ),
               _field(_unitController, 'Satuan', requiredField: true),
               if (widget.product == null)
@@ -223,6 +231,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
+                  quantityAmount: true,
                   validator: _validateDecimal,
                 ),
               _field(
@@ -231,6 +240,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
+                quantityAmount: true,
                 validator: _validateDecimal,
               ),
               if (_error != null)

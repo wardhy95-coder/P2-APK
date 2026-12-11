@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../shared/constants/app_constants.dart';
+import '../../shared/widgets/app_form_field.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../repository/attendance_repository.dart';
 
 class AttendancePage extends StatefulWidget {
@@ -81,13 +83,11 @@ class _AttendancePageState extends State<AttendancePage>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Buka Shift'),
-        content: TextField(
+        content: AppFormField(
           controller: controller,
+          label: 'Modal awal',
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Modal awal',
-            border: OutlineInputBorder(),
-          ),
+          currencyAmount: true,
         ),
         actions: [
           TextButton(
@@ -105,7 +105,7 @@ class _AttendancePageState extends State<AttendancePage>
       controller.dispose();
       return;
     }
-    final openingCash = int.tryParse(controller.text.trim());
+    final openingCash = parseCurrencyInput(controller.text);
     controller.dispose();
     if (openingCash == null || openingCash < 0) {
       if (mounted) {
@@ -134,13 +134,11 @@ class _AttendancePageState extends State<AttendancePage>
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Tutup Shift'),
-        content: TextField(
+        content: AppFormField(
           controller: controller,
+          label: 'Uang tunai fisik',
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Uang tunai fisik',
-            border: OutlineInputBorder(),
-          ),
+          currencyAmount: true,
         ),
         actions: [
           TextButton(
@@ -158,7 +156,7 @@ class _AttendancePageState extends State<AttendancePage>
       controller.dispose();
       return;
     }
-    final countedCash = int.tryParse(controller.text.trim());
+    final countedCash = parseCurrencyInput(controller.text);
     controller.dispose();
     if (countedCash == null || countedCash < 0) {
       if (mounted) {
@@ -180,9 +178,9 @@ class _AttendancePageState extends State<AttendancePage>
         builder: (_) => AlertDialog(
           title: const Text('Serah-terima dibuat'),
           content: Text(
-            'Kas seharusnya: Rp ${result['expected_cash']}\n'
-            'Kas dihitung: Rp ${result['counted_cash']}\n'
-            'Selisih: Rp ${result['cash_variance']}',
+            'Kas seharusnya: ${formatRupiah((result['expected_cash'] as num).round())}\n'
+            'Kas dihitung: ${formatRupiah((result['counted_cash'] as num).round())}\n'
+            'Selisih: ${formatRupiah((result['cash_variance'] as num).round())}',
           ),
           actions: [
             TextButton(
@@ -201,19 +199,17 @@ class _AttendancePageState extends State<AttendancePage>
 
   Future<void> _receiveHandover(Map<String, Object?> handover) async {
     final controller = TextEditingController(
-      text: handover['submitted_cash'].toString(),
+      text: formatCurrencyInput((handover['submitted_cash'] as num).round()),
     );
     final received = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text('Terima setoran #${handover['id']}'),
-        content: TextField(
+        content: AppFormField(
           controller: controller,
+          label: 'Uang yang diterima',
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Uang yang diterima',
-            border: OutlineInputBorder(),
-          ),
+          currencyAmount: true,
         ),
         actions: [
           TextButton(
@@ -231,7 +227,7 @@ class _AttendancePageState extends State<AttendancePage>
       controller.dispose();
       return;
     }
-    final amount = int.tryParse(controller.text.trim());
+    final amount = parseCurrencyInput(controller.text);
     controller.dispose();
     if (amount == null || amount < 0) {
       if (mounted) {
@@ -275,7 +271,9 @@ class _AttendancePageState extends State<AttendancePage>
               onPressed: () => _receiveHandover(handover),
               child: const Text('Terima'),
             ),
-            leading: Text('Rp ${handover['submitted_cash']}'),
+            leading: Text(
+              formatRupiah((handover['submitted_cash'] as num).round()),
+            ),
           ),
         );
       },
@@ -346,7 +344,7 @@ class _AttendancePageState extends State<AttendancePage>
                       Text(
                         _openShift == null
                             ? 'Tidak ada shift terbuka'
-                            : 'Shift terbuka: modal Rp ${_openShift!['opening_cash']}',
+                            : 'Shift terbuka: modal ${formatRupiah((_openShift!['opening_cash'] as num).round())}',
                         style: const TextStyle(fontSize: 18),
                       ),
                       const SizedBox(height: 16),

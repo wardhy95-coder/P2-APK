@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../shared/constants/app_constants.dart';
 import '../../shared/sqlite/database.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../../products_qr/repository/product_repository.dart';
 
 class CartItem {
@@ -211,7 +212,7 @@ class CheckoutRepository {
         if (item.unitPrice < minimumSellingPrice) {
           throw StateError(
             'Harga ${item.product.name} di bawah harga minimum '
-            'Rp $minimumSellingPrice',
+            '${formatRupiah(minimumSellingPrice)}',
           );
         }
         requestedQuantities.update(

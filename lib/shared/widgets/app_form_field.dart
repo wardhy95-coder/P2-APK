@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'currency_format.dart';
+
 class AppFormField extends StatelessWidget {
   const AppFormField({
     super.key,
@@ -16,6 +18,8 @@ class AppFormField extends StatelessWidget {
     this.prefixIcon,
     this.suffixIcon,
     this.maxLines = 1,
+    this.currencyAmount = false,
+    this.quantityAmount = false,
   });
 
   final TextEditingController controller;
@@ -31,6 +35,8 @@ class AppFormField extends StatelessWidget {
   final Widget? prefixIcon;
   final Widget? suffixIcon;
   final int maxLines;
+  final bool currencyAmount;
+  final bool quantityAmount;
 
   @override
   Widget build(BuildContext context) {
@@ -42,9 +48,15 @@ class AppFormField extends StatelessWidget {
       onFieldSubmitted: onFieldSubmitted,
       obscureText: obscureText,
       maxLines: obscureText ? 1 : maxLines,
+      inputFormatters: currencyAmount
+          ? const [CurrencyInputFormatter()]
+          : quantityAmount
+          ? const [QuantityInputFormatter()]
+          : null,
       decoration: InputDecoration(
         labelText: label,
         hintText: hintText,
+        prefixText: currencyAmount ? 'Rp ' : null,
         prefixIcon: prefixIcon,
         suffixIcon: suffixIcon,
       ),

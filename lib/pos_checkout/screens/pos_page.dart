@@ -6,6 +6,7 @@ import '../../shared/printer/printer_settings_page.dart';
 import '../../shared/printer/receipt_printer_service.dart';
 import '../../shared/widgets/app_form_field.dart';
 import '../../shared/widgets/code_scanner_page.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../repository/checkout_repository.dart';
 import '../repository/order_queue_repository.dart';
 
@@ -340,7 +341,7 @@ class _PosPageState extends State<PosPage> {
                               subtitle: Text(
                                 '${order.itemCount} jenis • '
                                 '${_formatQuantity(order.quantityCount)} item • '
-                                'Rp ${order.subtotal}'
+                                '${formatRupiah(order.subtotal)}'
                                 '${isActive ? ' • sedang dibuka' : ''}',
                               ),
                               trailing: IconButton(
@@ -514,7 +515,9 @@ class _PosPageState extends State<PosPage> {
   Future<void> _checkout() async {
     if (_cart.isEmpty || _checkoutInProgress) return;
     setState(() => _checkoutInProgress = true);
-    final paymentController = TextEditingController(text: _subtotal.toString());
+    final paymentController = TextEditingController(
+      text: formatCurrencyInput(_subtotal),
+    );
     final discountController = TextEditingController(text: '0');
     final paymentFormKey = GlobalKey<FormState>();
     String paymentMethod = PaymentMethods.cash;
@@ -523,14 +526,12 @@ class _PosPageState extends State<PosPage> {
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            final discount = int.tryParse(discountController.text.trim()) ?? 0;
+            final discount = parseCurrencyInput(discountController.text) ?? 0;
             final total = _subtotal - discount;
-            final enteredAmount = int.tryParse(paymentController.text.trim());
+            final enteredAmount = parseCurrencyInput(paymentController.text);
             final amountPaid = enteredAmount ?? 0;
             final changeAmount = amountPaid - total;
-            final enteredDiscount = int.tryParse(
-              discountController.text.trim(),
-            );
+            final enteredDiscount = parseCurrencyInput(discountController.text);
             final paymentValid =
                 enteredDiscount != null &&
                 discount >= 0 &&
@@ -547,20 +548,21 @@ class _PosPageState extends State<PosPage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Subtotal: Rp $_subtotal'),
+                      Text('Subtotal: ${formatRupiah(_subtotal)}'),
                       const SizedBox(height: 8),
                       AppFormField(
                         controller: discountController,
                         label: 'Diskon',
                         keyboardType: TextInputType.number,
+                        currencyAmount: true,
                         requiredField: true,
                         validator: (value) {
-                          final discount = int.tryParse(value?.trim() ?? '');
+                          final discount = parseCurrencyInput(value);
                           if (discount == null) {
-                            return 'Masukkan diskon dalam angka bulat';
+                            return 'Masukkan diskon dalam angka';
                           }
                           if (discount < 0 || discount > _maximumDiscount) {
-                            return 'Diskon maksimal Rp $_maximumDiscount '
+                            return 'Diskon maksimal ${formatRupiah(_maximumDiscount)} '
                                 'agar harga minimum tetap terpenuhi';
                           }
                           return null;
@@ -572,11 +574,12 @@ class _PosPageState extends State<PosPage> {
                         controller: paymentController,
                         label: 'Jumlah dibayar',
                         keyboardType: TextInputType.number,
+                        currencyAmount: true,
                         requiredField: true,
                         validator: (value) {
-                          final paid = int.tryParse(value?.trim() ?? '');
+                          final paid = parseCurrencyInput(value);
                           if (paid == null) {
-                            return 'Masukkan jumlah pembayaran dalam angka bulat';
+                            return 'Masukkan jumlah pembayaran dalam angka';
                           }
                           if (paid < total) return 'Jumlah dibayar belum cukup';
                           return null;
@@ -615,7 +618,7 @@ class _PosPageState extends State<PosPage> {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'Total: Rp $total',
+                        'Total: ${formatRupiah(total)}',
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -624,8 +627,8 @@ class _PosPageState extends State<PosPage> {
                       const SizedBox(height: 8),
                       Text(
                         changeAmount >= 0
-                            ? 'Kembalian: Rp $changeAmount'
-                            : 'Kurang bayar: Rp ${changeAmount.abs()}',
+                            ? 'Kembalian: ${formatRupiah(changeAmount)}'
+                            : 'Kurang bayar: ${formatRupiah(changeAmount.abs())}',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -667,9 +670,9 @@ class _PosPageState extends State<PosPage> {
       return;
     }
 
-    final discount = int.tryParse(discountController.text.trim()) ?? 0;
+    final discount = parseCurrencyInput(discountController.text) ?? 0;
     final total = _subtotal - discount;
-    final amountPaid = int.tryParse(paymentController.text.trim()) ?? 0;
+    final amountPaid = parseCurrencyInput(paymentController.text) ?? 0;
     final subtotal = _subtotal;
     final receiptItems = List<CartItem>.unmodifiable(_cart);
     final heldOrderId = _activeOrderId;
@@ -709,8 +712,8 @@ class _PosPageState extends State<PosPage> {
           title: const Text('Transaksi berhasil'),
           content: Text(
             'ID: ${result.clientTxId}\n'
-            'Total: Rp ${result.total}\n'
-            'Kembalian: Rp ${result.changeAmount}\n\n'
+            'Total: ${formatRupiah(result.total)}\n'
+            'Kembalian: ${formatRupiah(result.changeAmount)}\n\n'
             '${receiptItems.map((item) => '${item.product.name} x ${item.quantity}').join('\n')}',
           ),
           actions: [
@@ -812,7 +815,7 @@ class _PosPageState extends State<PosPage> {
                               ),
                               const Spacer(),
                               Text(
-                                'Rp ${product.sellingPrice}',
+                                formatRupiah(product.sellingPrice),
                                 style: TextStyle(
                                   fontSize: 16,
                                   height: 1.1,
@@ -824,7 +827,7 @@ class _PosPageState extends State<PosPage> {
                               Text(
                                 isOutOfStock
                                     ? 'Stok habis'
-                                    : 'Stok ${product.stockQuantity}',
+                                    : 'Stok ${_formatQuantity(product.stockQuantity)} ${product.unit}',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -917,11 +920,11 @@ class _PosPageState extends State<PosPage> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  '${_formatQuantity(item.quantity)} x Rp ${item.unitPrice}',
+                                  '${_formatQuantity(item.quantity)} x ${formatRupiah(item.unitPrice)}',
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                                 Text(
-                                  'Rp ${item.lineTotal}',
+                                  formatRupiah(item.lineTotal),
                                   style: Theme.of(context).textTheme.bodyMedium
                                       ?.copyWith(
                                         fontWeight: FontWeight.w700,
@@ -993,7 +996,7 @@ class _PosPageState extends State<PosPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Total  Rp $_subtotal',
+                'Total  ${formatRupiah(_subtotal)}',
                 style: Theme.of(context).textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),

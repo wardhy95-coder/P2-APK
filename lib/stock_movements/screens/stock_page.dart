@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../products_qr/repository/product_repository.dart';
 import '../../shared/constants/app_constants.dart';
+import '../../shared/widgets/app_form_field.dart';
+import '../../shared/widgets/currency_format.dart';
 import '../repository/stock_repository.dart';
 
 class StockPage extends StatefulWidget {
@@ -109,6 +111,9 @@ class _StockPageState extends State<StockPage>
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
+                    inputFormatters: const [
+                      QuantityInputFormatter(allowNegative: true),
+                    ],
                     decoration: const InputDecoration(
                       labelText: 'Jumlah (+ masuk, - keluar)',
                       border: OutlineInputBorder(),
@@ -144,7 +149,7 @@ class _StockPageState extends State<StockPage>
       noteController.dispose();
       return;
     }
-    final quantity = double.tryParse(quantityController.text.trim()) ?? 0;
+    final quantity = parseQuantityInput(quantityController.text) ?? 0;
     if (quantity == 0) {
       quantityController.dispose();
       noteController.dispose();
@@ -233,7 +238,7 @@ class _StockPageState extends State<StockPage>
                       title: Text(product.name),
                       subtitle: Text(product.sku),
                       trailing: Text(
-                        '${product.stockQuantity} ${product.unit}',
+                        '${formatQuantity(product.stockQuantity)} ${product.unit}',
                       ),
                       onTap: _isManager ? () => _adjustProduct(product) : null,
                     );
@@ -249,7 +254,8 @@ class _StockPageState extends State<StockPage>
                         '${movement.movementType} • ${movement.createdAt}',
                       ),
                       trailing: Text(
-                        '${movement.quantityDelta > 0 ? '+' : ''}${movement.quantityDelta}\nSaldo ${movement.balanceAfter}',
+                        '${movement.quantityDelta > 0 ? '+' : ''}${formatQuantity(movement.quantityDelta)}\n'
+                        'Saldo ${formatQuantity(movement.balanceAfter)}',
                         textAlign: TextAlign.right,
                       ),
                     );
@@ -336,19 +342,20 @@ class _OpnamePageState extends State<OpnamePage> {
 
   Future<void> _countItem(Map<String, Object?> item) async {
     final controller = TextEditingController(
-      text: item['counted_qty']?.toString() ?? item['system_qty'].toString(),
+      text: formatQuantity(
+        (item['counted_qty'] as num?)?.toDouble() ??
+            (item['system_qty'] as num).toDouble(),
+      ),
     );
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(item['product_name'] as String),
-        content: TextField(
+        content: AppFormField(
           controller: controller,
+          label: 'Jumlah fisik',
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Jumlah fisik',
-            border: OutlineInputBorder(),
-          ),
+          quantityAmount: true,
         ),
         actions: [
           TextButton(
@@ -366,7 +373,7 @@ class _OpnamePageState extends State<OpnamePage> {
       controller.dispose();
       return;
     }
-    final counted = double.tryParse(controller.text.trim());
+    final counted = parseQuantityInput(controller.text);
     controller.dispose();
     if (counted == null || !counted.isFinite || counted < 0) {
       if (mounted) {
@@ -456,7 +463,8 @@ class _OpnamePageState extends State<OpnamePage> {
                 return ListTile(
                   title: Text(item['product_name'] as String),
                   subtitle: Text(
-                    'Sistem: ${item['system_qty']} • Fisik: ${item['counted_qty'] ?? '-'}',
+                    'Sistem: ${formatQuantity((item['system_qty'] as num).toDouble())} • '
+                    'Fisik: ${item['counted_qty'] == null ? '-' : formatQuantity((item['counted_qty'] as num).toDouble())}',
                   ),
                   trailing:
                       needsApproval && widget.user['role'] == UserRoles.owner
