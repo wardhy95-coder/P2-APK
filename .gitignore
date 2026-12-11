@@ -49,3 +49,7 @@ app.*.map.json
 
 android/.kotlin/
 android/build/
+
+android/.kotlin/
+android/build/
+build/
