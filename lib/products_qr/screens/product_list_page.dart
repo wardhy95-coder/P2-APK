@@ -117,10 +117,44 @@ class _ProductListPageState extends State<ProductListPage> {
                                       );
                                       await _load();
                                     } else if (value == 'delete') {
-                                      await ProductRepository.deactivate(
-                                        product.id,
-                                      );
-                                      await _load();
+                                      final confirmed =
+                                          await showDialog<bool>(
+                                            context: context,
+                                            builder: (_) => AlertDialog(
+                                              title: const Text(
+                                                'Nonaktifkan produk?',
+                                              ),
+                                              content: Text(
+                                                '${product.name} tidak akan tampil lagi di kasir.',
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(
+                                                        context,
+                                                        false,
+                                                      ),
+                                                  child: const Text('Batal'),
+                                                ),
+                                                FilledButton(
+                                                  onPressed: () =>
+                                                      Navigator.pop(
+                                                        context,
+                                                        true,
+                                                      ),
+                                                  child: const Text(
+                                                    'Nonaktifkan',
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                      if (confirmed == true) {
+                                        await ProductRepository.deactivate(
+                                          product.id,
+                                        );
+                                        await _load();
+                                      }
                                     }
                                   },
                                   itemBuilder: (_) => const [

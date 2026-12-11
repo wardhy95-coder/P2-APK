@@ -1,7 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../products_qr/repository/product_repository.dart';
+import '../../shared/printer/printer_settings_page.dart';
+import '../../shared/printer/receipt_printer_service.dart';
+import '../../shared/widgets/app_form_field.dart';
+import '../../shared/widgets/code_scanner_page.dart';
 import '../repository/checkout_repository.dart';
+import '../repository/order_queue_repository.dart';
 
 class PosPage extends StatefulWidget {
   const PosPage({super.key, required this.user});
@@ -15,13 +20,57 @@ class PosPage extends StatefulWidget {
 class _PosPageState extends State<PosPage> {
   final List<CartItem> _cart = [];
   List<Product> _products = [];
+  List<QueuedOrderSummary> _queuedOrders = [];
+  int? _activeOrderId;
+  String _activeOrderLabel = 'Pesanan baru';
+  Future<void> _cartPersistence = Future<void>.value();
   bool _loading = true;
+  bool _savingOrder = false;
   String _search = '';
 
   @override
   void initState() {
     super.initState();
     _loadProducts();
+    _loadQueue();
+  }
+
+  Future<void> _loadQueue() async {
+    try {
+      final orders = await OrderQueueRepository.listHeldOrders();
+      if (!mounted) return;
+      setState(() => _queuedOrders = orders);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal memuat antrian pelanggan: $error')),
+      );
+    }
+  }
+
+  Future<void> _persistActiveOrder() async {
+    final orderId = _activeOrderId;
+    if (orderId == null) return;
+    final items = List<CartItem>.unmodifiable(_cart);
+    final label = _activeOrderLabel;
+    final previous = _cartPersistence;
+    final save = previous.catchError((_) {}).then((_) async {
+      await OrderQueueRepository.updateHeldOrder(
+        orderId: orderId,
+        customerLabel: label,
+        items: items,
+      );
+    });
+    _cartPersistence = save;
+    try {
+      await save;
+      await _loadQueue();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan perubahan pesanan: $error')),
+      );
+    }
   }
 
   Future<void> _loadProducts() async {
@@ -44,7 +93,13 @@ class _PosPageState extends State<PosPage> {
   int get _subtotal =>
       _cart.fold(0, (subtotal, item) => subtotal + item.lineTotal);
 
-  void _addProduct(Product product) {
+  String _formatQuantity(double quantity) {
+    return quantity == quantity.roundToDouble()
+        ? quantity.toStringAsFixed(0)
+        : quantity.toString();
+  }
+
+  Future<void> _addProduct(Product product) async {
     if (product.stockQuantity <= 0) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Stok produk habis')));
@@ -68,6 +123,7 @@ class _PosPageState extends State<PosPage> {
           unitPrice: existing.unitPrice,
         );
       });
+      await _persistActiveOrder();
       return;
     }
     setState(() {
@@ -79,16 +135,345 @@ class _PosPageState extends State<PosPage> {
         ),
       );
     });
+    await _persistActiveOrder();
   }
 
-  void _removeItem(CartItem item) {
+  Future<void> _removeItem(CartItem item) async {
     setState(() => _cart.remove(item));
+    await _persistActiveOrder();
+  }
+
+  Future<void> _changeQuantity(CartItem item, int delta) async {
+    final index = _cart.indexOf(item);
+    if (index < 0) return;
+    final nextQuantity = item.quantity + delta;
+    if (nextQuantity <= 0) {
+      await _removeItem(item);
+      return;
+    }
+    if (nextQuantity > item.product.stockQuantity) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Jumlah melebihi stok tersedia')),
+      );
+      return;
+    }
+    setState(() {
+      _cart[index] = CartItem(
+        product: item.product,
+        quantity: nextQuantity,
+        unitPrice: item.unitPrice,
+      );
+    });
+    await _persistActiveOrder();
+  }
+
+  Future<bool> _saveCurrentOrder() async {
+    if (_cart.isEmpty) return false;
+    final labelController = TextEditingController(
+      text: _activeOrderId == null ? '' : _activeOrderLabel,
+    );
+    final formKey = GlobalKey<FormState>();
+    final customerLabel = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Simpan belanja'),
+        content: Form(
+          key: formKey,
+          child: AppFormField(
+            controller: labelController,
+            label: 'Pelanggan / nomor meja',
+            hintText: 'Contoh: Meja 4 atau Budi',
+            textInputAction: TextInputAction.done,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, labelController.text.trim()),
+            child: const Text('Simpan ke antrian'),
+          ),
+        ],
+      ),
+    );
+    labelController.dispose();
+    if (customerLabel == null) return false;
+
+    setState(() => _savingOrder = true);
+    try {
+      await _cartPersistence.catchError((_) {});
+      final items = List<CartItem>.unmodifiable(_cart);
+      if (_activeOrderId == null) {
+        await OrderQueueRepository.createHeldOrder(
+          customerLabel: customerLabel,
+          items: items,
+          userId: widget.user['id'] as int,
+        );
+      } else {
+        await OrderQueueRepository.updateHeldOrder(
+          orderId: _activeOrderId!,
+          customerLabel: customerLabel,
+          items: items,
+        );
+      }
+      if (!mounted) return false;
+      setState(() {
+        _cart.clear();
+        _activeOrderId = null;
+        _activeOrderLabel = 'Pesanan baru';
+        _savingOrder = false;
+      });
+      await _loadQueue();
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Belanja disimpan di antrian pelanggan')),
+      );
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+      setState(() => _savingOrder = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal menyimpan belanja: $error')),
+      );
+      return false;
+    }
+  }
+
+  Future<void> _openOrderQueue() async {
+    if (_cart.isNotEmpty && _activeOrderId == null) {
+      final saved = await _saveCurrentOrder();
+      if (!saved || !mounted) return;
+    }
+    try {
+      await _cartPersistence.catchError((_) {});
+      final orders = await OrderQueueRepository.listHeldOrders();
+      if (!mounted) return;
+      setState(() => _queuedOrders = orders);
+      final orderId = await showModalBottomSheet<int>(
+        context: context,
+        isScrollControlled: true,
+        constraints: const BoxConstraints(maxWidth: 640),
+        builder: (sheetContext) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.75,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Antrian pelanggan',
+                          style: Theme.of(sheetContext).textTheme.titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Tutup antrian',
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: orders.isEmpty
+                      ? const Center(child: Text('Belum ada belanja tersimpan'))
+                      : ListView.separated(
+                          itemCount: orders.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (_, index) {
+                            final order = orders[index];
+                            final isActive = order.id == _activeOrderId;
+                            return ListTile(
+                              leading: CircleAvatar(child: Text('${order.id}')),
+                              title: Text(
+                                order.customerLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                '${order.itemCount} jenis • '
+                                '${_formatQuantity(order.quantityCount)} item • '
+                                'Rp ${order.subtotal}'
+                                '${isActive ? ' • sedang dibuka' : ''}',
+                              ),
+                              trailing: IconButton(
+                                tooltip: 'Batalkan pesanan',
+                                onPressed: () => _confirmDeleteQueuedOrder(
+                                  order,
+                                  sheetContext,
+                                ),
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                              onTap: () =>
+                                  Navigator.pop(sheetContext, order.id),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (orderId == null || !mounted) return;
+      await _activateQueuedOrder(orderId);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal membuka antrian: $error')));
+    }
+  }
+
+  Future<void> _activateQueuedOrder(int orderId) async {
+    if (orderId == _activeOrderId) return;
+    try {
+      final order = await OrderQueueRepository.loadOrder(orderId);
+      if (!mounted) return;
+      setState(() {
+        _activeOrderId = order.id;
+        _activeOrderLabel = order.customerLabel;
+        _cart
+          ..clear()
+          ..addAll(order.items);
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal membuka belanja tersimpan: $error')),
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteQueuedOrder(
+    QueuedOrderSummary order,
+    BuildContext sheetContext,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Batalkan pesanan?'),
+        content: Text(
+          'Belanja ${order.customerLabel} akan dihapus dari antrian.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Kembali'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Batalkan pesanan'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await OrderQueueRepository.deleteHeldOrder(order.id);
+      if (!mounted) return;
+      if (_activeOrderId == order.id) {
+        setState(() {
+          _activeOrderId = null;
+          _activeOrderLabel = 'Pesanan baru';
+          _cart.clear();
+        });
+      }
+      if (sheetContext.mounted) Navigator.pop(sheetContext);
+      await _loadQueue();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal membatalkan pesanan: $error')),
+      );
+    }
+  }
+
+  Future<void> _scanProduct() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => const CodeScannerPage(title: 'Pindai Produk'),
+      ),
+    );
+    if (code == null || !mounted) return;
+    try {
+      final product = await ProductRepository.findByCode(code);
+      if (!mounted) return;
+      if (product == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Produk dengan kode "$code" tidak ditemukan')),
+        );
+        return;
+      }
+      await _addProduct(product);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mencari produk hasil scan: $error')),
+      );
+    }
+  }
+
+  Future<void> _printReceipt({
+    required CheckoutResult result,
+    required List<CartItem> items,
+    required int subtotal,
+    required int discount,
+    required int total,
+    required int amountPaid,
+    required String paymentMethod,
+  }) async {
+    try {
+      var connected = await ReceiptPrinterService.isConnected;
+      if (!mounted) return;
+      if (!connected) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => const PrinterSettingsPage()),
+        );
+        if (!mounted) return;
+        connected = await ReceiptPrinterService.isConnected;
+      }
+      if (!mounted) return;
+      if (!connected) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Printer belum terhubung')),
+        );
+        return;
+      }
+
+      await ReceiptPrinterService.printReceipt(
+        result: result,
+        items: items,
+        subtotal: subtotal,
+        discount: discount,
+        total: total,
+        amountPaid: amountPaid,
+        paymentMethod: paymentMethod,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Struk berhasil dicetak')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal mencetak struk: $error')));
+    }
   }
 
   Future<void> _checkout() async {
     if (_cart.isEmpty) return;
     final paymentController = TextEditingController(text: _subtotal.toString());
     final discountController = TextEditingController(text: '0');
+    final paymentFormKey = GlobalKey<FormState>();
     String paymentMethod = 'TUNAI';
     final confirmed = await showDialog<bool>(
       context: context,
@@ -97,63 +482,110 @@ class _PosPageState extends State<PosPage> {
           builder: (context, setDialogState) {
             final discount = int.tryParse(discountController.text.trim()) ?? 0;
             final total = (_subtotal - discount).clamp(0, 999999999);
+            final enteredAmount = int.tryParse(paymentController.text.trim());
+            final amountPaid = enteredAmount ?? 0;
+            final changeAmount = amountPaid - total;
+            final enteredDiscount = int.tryParse(
+              discountController.text.trim(),
+            );
+            final paymentValid =
+                enteredDiscount != null &&
+                discount >= 0 &&
+                discount <= _subtotal &&
+                enteredAmount != null &&
+                amountPaid >= total;
             return AlertDialog(
               title: const Text('Pembayaran'),
               content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('Subtotal: Rp $_subtotal'),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: discountController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Diskon',
-                        border: OutlineInputBorder(),
+                child: Form(
+                  key: paymentFormKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Subtotal: Rp $_subtotal'),
+                      const SizedBox(height: 8),
+                      AppFormField(
+                        controller: discountController,
+                        label: 'Diskon',
+                        keyboardType: TextInputType.number,
+                        requiredField: true,
+                        validator: (value) {
+                          final discount = int.tryParse(value?.trim() ?? '');
+                          if (discount == null) {
+                            return 'Masukkan diskon dalam angka bulat';
+                          }
+                          if (discount < 0 || discount > _subtotal) {
+                            return 'Diskon harus antara Rp 0 dan Rp $_subtotal';
+                          }
+                          return null;
+                        },
+                        onChanged: (_) => setDialogState(() {}),
                       ),
-                      onChanged: (_) => setDialogState(() {}),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: paymentController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Jumlah dibayar',
-                        border: OutlineInputBorder(),
+                      const SizedBox(height: 8),
+                      AppFormField(
+                        controller: paymentController,
+                        label: 'Jumlah dibayar',
+                        keyboardType: TextInputType.number,
+                        requiredField: true,
+                        validator: (value) {
+                          final paid = int.tryParse(value?.trim() ?? '');
+                          if (paid == null) {
+                            return 'Masukkan jumlah pembayaran dalam angka bulat';
+                          }
+                          if (paid < total) return 'Jumlah dibayar belum cukup';
+                          return null;
+                        },
+                        onChanged: (_) => setDialogState(() {}),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<String>(
-                      initialValue: paymentMethod,
-                      decoration: const InputDecoration(
-                        labelText: 'Metode pembayaran',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'TUNAI', child: Text('Tunai')),
-                        DropdownMenuItem(value: 'QRIS', child: Text('QRIS')),
-                        DropdownMenuItem(
-                          value: 'TRANSFER',
-                          child: Text('Transfer'),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String>(
+                        initialValue: paymentMethod,
+                        decoration: const InputDecoration(
+                          labelText: 'Metode pembayaran',
                         ),
-                        DropdownMenuItem(value: 'EDC', child: Text('EDC')),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setDialogState(() => paymentMethod = value);
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Total: Rp $total',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'TUNAI',
+                            child: Text('Tunai'),
+                          ),
+                          DropdownMenuItem(value: 'QRIS', child: Text('QRIS')),
+                          DropdownMenuItem(
+                            value: 'TRANSFER',
+                            child: Text('Transfer'),
+                          ),
+                          DropdownMenuItem(value: 'EDC', child: Text('EDC')),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            setDialogState(() => paymentMethod = value);
+                          }
+                        },
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      Text(
+                        'Total: Rp $total',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        changeAmount >= 0
+                            ? 'Kembalian: Rp $changeAmount'
+                            : 'Kurang bayar: Rp ${changeAmount.abs()}',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: changeAmount >= 0
+                              ? Colors.green.shade700
+                              : Colors.red.shade700,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               actions: [
@@ -162,7 +594,14 @@ class _PosPageState extends State<PosPage> {
                   child: const Text('Batal'),
                 ),
                 FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, true),
+                  onPressed: paymentValid
+                      ? () {
+                          if (paymentFormKey.currentState?.validate() ??
+                              false) {
+                            Navigator.pop(dialogContext, true);
+                          }
+                        }
+                      : null,
                   child: const Text('Bayar'),
                 ),
               ],
@@ -180,21 +619,32 @@ class _PosPageState extends State<PosPage> {
     final discount = int.tryParse(discountController.text.trim()) ?? 0;
     final total = (_subtotal - discount).clamp(0, 999999999);
     final amountPaid = int.tryParse(paymentController.text.trim()) ?? 0;
+    final subtotal = _subtotal;
+    final receiptItems = List<CartItem>.unmodifiable(_cart);
+    await _cartPersistence.catchError((_) {});
     paymentController.dispose();
     discountController.dispose();
     try {
       final result = await CheckoutRepository.checkout(
-        items: _cart,
-        subtotal: _subtotal,
+        items: receiptItems,
+        subtotal: subtotal,
         discount: discount,
         total: total,
         amountPaid: amountPaid,
         paymentMethod: paymentMethod,
         userId: widget.user['id'] as int,
+        heldOrderId: _activeOrderId,
       );
       if (!mounted) return;
-      setState(() => _cart.clear());
+      setState(() {
+        _cart.clear();
+        _activeOrderId = null;
+        _activeOrderLabel = 'Pesanan baru';
+      });
       await _loadProducts();
+      await _loadQueue();
+      if (!mounted) return;
+      final printerConnected = await ReceiptPrinterService.isConnected;
       if (!mounted) return;
       showDialog<void>(
         context: context,
@@ -203,12 +653,30 @@ class _PosPageState extends State<PosPage> {
           content: Text(
             'ID: ${result.clientTxId}\n'
             'Total: Rp ${result.total}\n'
-            'Kembalian: Rp ${result.changeAmount}',
+            'Kembalian: Rp ${result.changeAmount}\n\n'
+            '${receiptItems.map((item) => '${item.product.name} x ${item.quantity}').join('\n')}',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('Tutup'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.pop(context);
+                _printReceipt(
+                  result: result,
+                  items: receiptItems,
+                  subtotal: subtotal,
+                  discount: discount,
+                  total: total,
+                  amountPaid: amountPaid,
+                  paymentMethod: paymentMethod,
+                );
+              },
+              child: Text(
+                printerConnected ? 'Cetak struk' : 'Atur printer & cetak',
+              ),
             ),
           ],
         ),
@@ -220,148 +688,347 @@ class _PosPageState extends State<PosPage> {
     }
   }
 
+  Widget _buildProductSection() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: TextField(
+            decoration: const InputDecoration(
+              labelText: 'Cari produk',
+              hintText: 'Nama, SKU, atau kode',
+              prefixIcon: Icon(Icons.search),
+              border: OutlineInputBorder(),
+            ),
+            onChanged: (value) {
+              _search = value;
+              _loadProducts();
+            },
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _products.isEmpty
+              ? const Center(
+                  child: Text(
+                    'Produk tidak ditemukan',
+                    style: TextStyle(fontSize: 16),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 180,
+                    mainAxisExtent: 128,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: _products.length,
+                  itemBuilder: (_, index) {
+                    final product = _products[index];
+                    final isLowStock =
+                        product.stockQuantity <= product.minimumStock;
+                    final isOutOfStock = product.stockQuantity <= 0;
+                    return Card(
+                      clipBehavior: Clip.antiAlias,
+                      color: isOutOfStock
+                          ? Theme.of(context).colorScheme.surfaceContainerLow
+                          : null,
+                      child: InkWell(
+                        onTap: isOutOfStock ? null : () => _addProduct(product),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                product.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                'Rp ${product.sellingPrice}',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  height: 1.1,
+                                  fontWeight: FontWeight.w800,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                isOutOfStock
+                                    ? 'Stok habis'
+                                    : 'Stok ${product.stockQuantity}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: isOutOfStock || isLowStock
+                                      ? Colors.red.shade700
+                                      : Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCartSection() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _activeOrderLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      _formatQuantity(
+                        _cart.fold<double>(
+                          0,
+                          (total, item) => total + item.quantity,
+                        ),
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Text('item'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _cart.isEmpty
+              ? const Center(
+                  child: Text('Belum ada item', style: TextStyle(fontSize: 15)),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  itemCount: _cart.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, index) {
+                    final item = _cart[index];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.product.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    height: 1.2,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${_formatQuantity(item.quantity)} x Rp ${item.unitPrice}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                Text(
+                                  'Rp ${item.lineTotal}',
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          SizedBox(
+                            width: 144,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Kurangi jumlah',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _changeQuantity(item, -1),
+                                  icon: const Icon(Icons.remove),
+                                ),
+                                SizedBox(
+                                  width: 34,
+                                  child: Text(
+                                    item.quantity.toStringAsFixed(
+                                      item.quantity ==
+                                              item.quantity.roundToDouble()
+                                          ? 0
+                                          : 1,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Tambah jumlah',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _changeQuantity(item, 1),
+                                  icon: const Icon(Icons.add),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface,
+            border: Border(
+              top: BorderSide(color: Theme.of(context).dividerColor),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Total  Rp $_subtotal',
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _cart.isEmpty || _savingOrder
+                          ? null
+                          : _saveCurrentOrder,
+                      icon: const Icon(Icons.bookmark_add_outlined),
+                      label: const Text('Simpan'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _cart.isEmpty || _savingOrder
+                          ? null
+                          : _checkout,
+                      icon: const Icon(Icons.payments_outlined),
+                      label: const Text('Bayar'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Kasir')),
-      body: Row(
-        children: [
-          Expanded(
-            flex: 3,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      labelText: 'Cari produk',
-                      prefixIcon: Icon(Icons.search),
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (value) {
-                      _search = value;
-                      _loadProducts();
-                    },
-                  ),
-                ),
-                Expanded(
-                  child: _loading
-                      ? const Center(child: CircularProgressIndicator())
-                      : GridView.builder(
-                          padding: const EdgeInsets.all(12),
-                          gridDelegate:
-                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 180,
-                                mainAxisExtent: 110,
-                                crossAxisSpacing: 8,
-                                mainAxisSpacing: 8,
-                              ),
-                          itemCount: _products.length,
-                          itemBuilder: (_, index) {
-                            final product = _products[index];
-                            return Card(
-                              child: InkWell(
-                                onTap: () => _addProduct(product),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(10),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        product.name,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      const Spacer(),
-                                      Text('Rp ${product.sellingPrice}'),
-                                      Text(
-                                        'Stok ${product.stockQuantity}',
-                                        style: TextStyle(
-                                          color:
-                                              product.stockQuantity <=
-                                                  product.minimumStock
-                                              ? Colors.red
-                                              : null,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ],
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Kasir'),
+            Text(
+              _activeOrderLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Antrian pelanggan (${_queuedOrders.length})',
+            onPressed: _openOrderQueue,
+            icon: Badge(
+              isLabelVisible: _queuedOrders.isNotEmpty,
+              label: Text('${_queuedOrders.length}'),
+              child: const Icon(Icons.pending_actions_outlined),
             ),
           ),
-          const VerticalDivider(width: 1),
-          Expanded(
-            flex: 2,
-            child: Column(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text(
-                    'Keranjang',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                Expanded(
-                  child: _cart.isEmpty
-                      ? const Center(child: Text('Belum ada item'))
-                      : ListView.builder(
-                          itemCount: _cart.length,
-                          itemBuilder: (_, index) {
-                            final item = _cart[index];
-                            return ListTile(
-                              title: Text(item.product.name),
-                              subtitle: Text(
-                                '${item.quantity} x Rp ${item.unitPrice}',
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text('Rp ${item.lineTotal}'),
-                                  IconButton(
-                                    onPressed: () => _removeItem(item),
-                                    icon: const Icon(Icons.delete_outline),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                ),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  width: double.infinity,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Total: Rp $_subtotal',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      FilledButton(
-                        onPressed: _cart.isEmpty ? null : _checkout,
-                        child: const Text('Bayar'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          IconButton(
+            tooltip: 'Pindai produk',
+            onPressed: _scanProduct,
+            icon: const Icon(Icons.qr_code_scanner),
+          ),
+          IconButton(
+            tooltip: 'Pengaturan printer',
+            onPressed: () {
+              Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => const PrinterSettingsPage()),
+              );
+            },
+            icon: const Icon(Icons.print_outlined),
           ),
         ],
+      ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 700) {
+            final cartHeight = constraints.maxHeight < 650 ? 250.0 : 300.0;
+            return Column(
+              children: [
+                Expanded(child: _buildProductSection()),
+                const Divider(height: 1),
+                SizedBox(height: cartHeight, child: _buildCartSection()),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(flex: 3, child: _buildProductSection()),
+              const VerticalDivider(width: 1),
+              Expanded(flex: 2, child: _buildCartSection()),
+            ],
+          );
+        },
       ),
     );
   }

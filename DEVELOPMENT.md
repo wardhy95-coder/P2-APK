@@ -44,3 +44,11 @@ Gunakan status berikut dan perbarui setelah perubahan tahap:
 - Menyiapkan Android SDK API 36 dan build tools.
 - Berhasil menjalankan `flutter analyze` tanpa isu dan `flutter test` lulus.
 - Berhasil membangun `build/app/outputs/flutter-apk/app-release.apk`.
+- Menambahkan scan kamera untuk SKU/barcode di form produk dan scan QR/barcode untuk kasir.
+- Menambahkan pengaturan printer Bluetooth klasik ESC/POS, uji cetak, dan cetak struk transaksi.
+- Memperbaiki UI/UX dashboard dan kasir: navigasi modul berbentuk kartu, layout kasir responsif untuk layar ponsel, keranjang terpisah tanpa tumpang tindih, kontrol tambah/kurangi jumlah yang jelas, serta ringkasan kembalian/kurang bayar saat pembayaran.
+- Menambahkan dashboard Manajemen Workforce khusus Owner untuk memantau absensi/shift hari ini dan mengelola akun Admin/Kasir. Validasi dilakukan tanpa membangun APK.
+- Membuat gaya input dan widget form bersama, lalu menerapkannya pada login, setup Owner, master produk, pembayaran, dan identitas toko.
+- Menambahkan pengaturan nama, alamat, dan logo toko lokal; logo disimpan sebagai BLOB di SQLite agar ikut dalam backup, serta nama/alamat/logo dicetak pada header struk. Skema SQLite dimigrasikan ke versi 2.
+- Menambahkan antrian pesanan pelanggan yang tersimpan di SQLite, dapat dibuka kembali untuk menambah item, dan dihapus secara atomik saat pembayaran berhasil. Skema SQLite dimigrasikan ke versi 3.
+- Mengadaptasi navigasi dashboard: bottom navigation untuk layar sempit, NavigationRail untuk layar lebar/landscape, dengan tab dan akses menu berdasarkan RBAC.

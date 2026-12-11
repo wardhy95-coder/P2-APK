@@ -39,6 +39,10 @@ dependencies:
   mobile_scanner: ^7.5.0
   material_ui: ^1.13.0
   path: ^1.9.1
+  print_bluetooth_thermal: ^1.2.5
+  esc_pos_utils_plus: ^2.0.4
+  image_picker: ^1.2.4
+  image: ^4.13.1
 
 dev_dependencies:
   flutter_test:

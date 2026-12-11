@@ -161,4 +161,54 @@ Future<void> migrateDatabase(Database database) async {
     });
     await database.execute('PRAGMA user_version = 1');
   }
+  if (version < 2) {
+    await database.transaction((transaction) async {
+      await transaction.execute('''
+        CREATE TABLE store_profile (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          name TEXT NOT NULL DEFAULT 'POS Offline',
+          address TEXT NOT NULL DEFAULT '',
+          logo BLOB
+        )
+      ''');
+      await transaction.insert('store_profile', {
+        'id': 1,
+        'name': 'POS Offline',
+        'address': '',
+        'logo': null,
+      });
+    });
+    await database.execute('PRAGMA user_version = 2');
+  }
+  if (version < 3) {
+    await database.transaction((transaction) async {
+      await transaction.execute('''
+        CREATE TABLE pos_orders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          customer_label TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'HELD',
+          created_by INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY(created_by) REFERENCES users(id)
+        )
+      ''');
+      await transaction.execute('''
+        CREATE TABLE pos_order_items (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          order_id INTEGER NOT NULL,
+          product_id INTEGER NOT NULL,
+          quantity REAL NOT NULL CHECK (quantity > 0),
+          unit_price INTEGER NOT NULL,
+          FOREIGN KEY(order_id) REFERENCES pos_orders(id) ON DELETE CASCADE,
+          FOREIGN KEY(product_id) REFERENCES products(id),
+          UNIQUE(order_id, product_id)
+        )
+      ''');
+      await transaction.execute(
+        'CREATE INDEX idx_pos_orders_status_updated ON pos_orders(status, updated_at)',
+      );
+    });
+    await database.execute('PRAGMA user_version = 3');
+  }
 }

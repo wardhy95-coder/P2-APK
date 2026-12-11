@@ -49,6 +49,7 @@ class CheckoutRepository {
     required int amountPaid,
     required String paymentMethod,
     required int userId,
+    int? heldOrderId,
   }) async {
     if (items.isEmpty) {
       throw ArgumentError('Keranjang masih kosong');
@@ -127,6 +128,16 @@ class CheckoutRepository {
           'user_id': userId,
           'created_at': now,
         });
+      }
+      if (heldOrderId != null) {
+        final deleted = await transaction.delete(
+          'pos_orders',
+          where: "id = ? AND status = 'HELD'",
+          whereArgs: [heldOrderId],
+        );
+        if (deleted != 1) {
+          throw StateError('Pesanan antrian sudah tidak tersedia');
+        }
       }
       return id;
     });

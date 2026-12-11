@@ -1,6 +1,7 @@
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../constants/app_constants.dart';
 import 'migrations.dart';
 
 class AppDatabase {
@@ -17,11 +18,14 @@ class AppDatabase {
     final path = join(databasePath, 'pos_apk.sqlite');
     _database = await openDatabase(
       path,
-      version: 1,
+      version: databaseVersion,
       onConfigure: (database) async {
         await database.execute('PRAGMA foreign_keys = ON');
       },
       onCreate: (database, version) async {
+        await migrateDatabase(database);
+      },
+      onUpgrade: (database, oldVersion, newVersion) async {
         await migrateDatabase(database);
       },
       onOpen: (database) async {

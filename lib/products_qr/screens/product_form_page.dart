@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/widgets/code_scanner_page.dart';
+import '../../shared/widgets/app_form_field.dart';
 import '../repository/product_repository.dart';
 
 class ProductFormPage extends StatefulWidget {
@@ -72,6 +74,31 @@ class _ProductFormPageState extends State<ProductFormPage> {
     return double.tryParse(controller.text.trim()) ?? 0;
   }
 
+  Future<void> _scanInto(TextEditingController controller, String title) async {
+    final value = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => CodeScannerPage(title: title)),
+    );
+    if (value != null && mounted) {
+      controller.text = value;
+    }
+  }
+
+  String? _validateWholeNumber(String? value) {
+    final number = int.tryParse(value?.trim() ?? '');
+    if (number == null) return 'Masukkan angka bulat yang valid';
+    if (number < 0) return 'Nilai tidak boleh kurang dari 0';
+    return null;
+  }
+
+  String? _validateDecimal(String? value) {
+    final number = double.tryParse(value?.trim() ?? '');
+    if (number == null || !number.isFinite) {
+      return 'Masukkan angka yang valid';
+    }
+    if (number < 0) return 'Nilai tidak boleh kurang dari 0';
+    return null;
+  }
+
   Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
@@ -120,25 +147,25 @@ class _ProductFormPageState extends State<ProductFormPage> {
     TextEditingController controller,
     String label, {
     TextInputType keyboardType = TextInputType.text,
+    VoidCallback? onScan,
+    bool requiredField = false,
+    String? Function(String?)? validator,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: TextFormField(
+      child: AppFormField(
         controller: controller,
+        label: label,
         keyboardType: keyboardType,
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-        ),
-        validator: (value) {
-          if (label.contains('Nama') && (value?.trim().isEmpty ?? true)) {
-            return 'Wajib diisi';
-          }
-          if (label.contains('SKU') && (value?.trim().isEmpty ?? true)) {
-            return 'Wajib diisi';
-          }
-          return null;
-        },
+        requiredField: requiredField,
+        validator: validator,
+        suffixIcon: onScan == null
+            ? null
+            : IconButton(
+                tooltip: 'Pindai $label dengan kamera',
+                onPressed: onScan,
+                icon: const Icon(Icons.qr_code_scanner),
+              ),
       ),
     );
   }
@@ -155,25 +182,37 @@ class _ProductFormPageState extends State<ProductFormPage> {
           key: _formKey,
           child: Column(
             children: [
-              _field(_skuController, 'SKU'),
-              _field(_barcodeController, 'Barcode'),
-              _field(_nameController, 'Nama Produk'),
+              _field(
+                _skuController,
+                'SKU',
+                requiredField: true,
+                onScan: () => _scanInto(_skuController, 'Pindai SKU'),
+              ),
+              _field(
+                _barcodeController,
+                'Barcode',
+                onScan: () => _scanInto(_barcodeController, 'Pindai Barcode'),
+              ),
+              _field(_nameController, 'Nama Produk', requiredField: true),
               _field(
                 _basePriceController,
                 'Harga Modal',
                 keyboardType: TextInputType.number,
+                validator: _validateWholeNumber,
               ),
               _field(
                 _sellingPriceController,
                 'Harga Jual',
                 keyboardType: TextInputType.number,
+                validator: _validateWholeNumber,
               ),
               _field(
                 _minimumPriceController,
                 'Harga Minimum',
                 keyboardType: TextInputType.number,
+                validator: _validateWholeNumber,
               ),
-              _field(_unitController, 'Satuan'),
+              _field(_unitController, 'Satuan', requiredField: true),
               if (widget.product == null)
                 _field(
                   _stockController,
@@ -181,6 +220,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
+                  validator: _validateDecimal,
                 ),
               _field(
                 _minimumStockController,
@@ -188,6 +228,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
+                validator: _validateDecimal,
               ),
               if (_error != null)
                 Text(_error!, style: const TextStyle(color: Colors.red)),

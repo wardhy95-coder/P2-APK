@@ -49,6 +49,17 @@ class Product {
 }
 
 class ProductRepository {
+  static Future<Product?> findByCode(String code) async {
+    final database = await AppDatabase.instance;
+    final rows = await database.query(
+      'products',
+      where: 'active = 1 AND (sku = ? OR barcode = ? OR internal_qr_code = ?)',
+      whereArgs: [code, code, code],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : Product.fromMap(rows.first);
+  }
+
   static Future<List<Product>> list({String query = ''}) async {
     final database = await AppDatabase.instance;
     final normalized = query.trim();

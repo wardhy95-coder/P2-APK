@@ -19,6 +19,9 @@ Indeks wajib pada kolom sku, barcode, internal_qr_code, dan client_tx_id untuk m
 Integrasi Perangkat Keras Lokal:
 Kamera perangkat / scanner eksternal untuk pembacaan barcode pabrik dan QR internal.
 Printer thermal Bluetooth / USB untuk struk penjualan dan label QR, serta ekspor PDF/gambar ke penyimpanan internal Android untuk cetak manual.
+Implementasi APK saat ini menyediakan pemindaian kamera barcode/QR pada form SKU dan barcode produk serta kasir, dan cetak struk ESC/POS melalui printer Bluetooth klasik yang sudah dipasangkan di Android. Buka menu Printer Resi untuk memilih lebar kertas (58/80 mm), menghubungkan printer, dan mencetak uji; transaksi selesai menyediakan aksi cetak struk. Printer USB dan ekspor label QR/PDF belum tersedia.
+Owner dan Admin dapat mengatur nama, alamat, dan logo toko melalui menu Identitas Toko. Logo disimpan sebagai BLOB di database SQLite lokal dan identitas tersebut dicetak sebagai header struk ESC/POS. Form input utama menggunakan tema dan widget field bersama untuk menjaga tampilan serta validasi yang konsisten.
+Navigasi dashboard menggunakan bottom navigation pada layar ponsel dan NavigationRail pada layar lebar/landscape; akses workforce hanya untuk Owner dan pengaturan identitas toko untuk Owner/Admin.
 Kesiapan Ekspansi Masa Depan: Lapisan akses data dipisahkan melalui pola UI ↔ Service ↔ Repository ↔ SQLite sehingga apabila kelak dibutuhkan sinkronisasi ke backend Go + PostgreSQL, modul sync dapat ditambahkan tanpa merombak alur kasir maupun stok.
 4. Modul & Fitur Inti di Dalam APK
 A. Master Produk, Foto & QR Code Internal
@@ -29,6 +32,7 @@ Mendukung cetak langsung ke printer label/thermal maupun cetak manual dengan men
 Pengaturan Harga & Stok: base_price (HPP), selling_price (harga jual), batas harga minimum/diskon tawar, satuan barang (pcs, box, kg, dll.), dan batas stok minimum (low stock alert).
 B. Kasir / Penjualan (POS) & Mutasi Stok Atomik
 Alur Kasir Cepat: Mendukung scan barcode/QR internal, pencarian nama/SKU, tampilan foto produk, keranjang belanja, diskon, harga tawar terkendali, metode pembayaran (tunai, QRIS, transfer, EDC/e-wallet), serta cetak/simpan struk.
+Keranjang dapat disimpan sebagai pesanan pelanggan (nama atau nomor meja), masuk ke antrian lokal, dibuka kembali untuk menambahkan item, lalu dibayar ketika siap. Pesanan tersimpan sampai dibayar atau dibatalkan; semua role kasir dapat mengelola antrian POS bersama pada perangkat.
 Integritas Stok dengan stock_movements:
 Setiap perubahan stok dicatat sebagai baris mutasi (SALE, STOCK_IN, STOCK_OUT, ADJUSTMENT, RETURN) dengan jumlah selisih (+ atau -), saldo sebelum/sesudah, waktu, dan ID pengguna.
 Seluruh penyimpanan header transaksi, detail item, mutasi stok, dan pembaruan saldo produk dijalankan dalam transaksi SQLite atomik (BEGIN TRANSACTION ... COMMIT / ROLLBACK) dengan client_tx_id unik agar tidak terjadi selisih saldo maupun duplikasi transaksi.
@@ -42,6 +46,7 @@ Konfigurasi Shift oleh Owner: Owner dapat memilih mode SHIFT_BASED (buka/tutup s
 Rekap Tunai/Non-Tunai & Serah-Terima ke Admin Toko:
 Menghitung otomatis expected_cash = opening_cash + cash_sales + cash_in - cash_out - cash_refund, membandingkannya dengan kas fisik terhitung (counted_cash) untuk mencatat cash_variance, serta memisahkan rekap pembayaran non-tunai (non_cash_total).
 Saat tutup shift (SUBMITTED_HANDOVER), kasir menyerahkan uang tunai dan rekap non-tunai ke Admin Toko. Admin menghitung ulang uang diterima (received_cash) dan mengonfirmasi penerimaan (RECEIVED_BY_ADMIN) menggunakan kredensial/PIN Admin pada perangkat. Selisih di luar batas toleransi ditandai untuk tinjauan Owner.
+Dashboard Manajemen Workforce khusus Owner menyediakan ringkasan staf yang sudah absen masuk hari ini, status shift terbuka, serta pengelolaan akun Admin/Kasir (buat akun, ubah role, ganti PIN, dan aktif/nonaktifkan akun). Data tetap tersimpan lokal di SQLite.
 5. Manajemen Role & Hak Akses Lokal (RBAC)
 Karena aplikasi berjalan di perangkat lokal tanpa server autentikasi eksternal, sistem memakai akun lokal berbasis PIN / Password terenkripsi (hash lokal) untuk pergantian pengguna cepat di perangkat:
 
